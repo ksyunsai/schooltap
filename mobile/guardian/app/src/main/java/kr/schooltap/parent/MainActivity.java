@@ -51,16 +51,19 @@ public final class MainActivity extends Screen {
         invitation.setHint(R.string.invite_hint);
         invitation.setTextColor(INK);
         invitation.setMinHeight(dp(48));
-        invitation.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        invitation.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         invitation.setSaveEnabled(false);
         if (Build.VERSION.SDK_INT >= 26) invitation.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         column.setFocusableInTouchMode(true);
         column.addView(invitation, row(8));
         connect = button(R.string.link_action, false, 8, view -> {
-            if (!invitation.getText().toString().trim().matches("[A-Za-z0-9_-]{43}")) {
-                invitation.setError(getString(R.string.invite_hint));
+            String code = GuardianInvitation.normalize(invitation.getText().toString());
+            if (code == null) {
+                invitation.setError(getString(R.string.invite_error));
                 return;
             }
+            invitation.setText(code);
             permissionThen(ENROLL_PERMISSION);
         });
         if (GuardianLink.isLinked(this)) {

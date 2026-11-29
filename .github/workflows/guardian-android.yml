@@ -48,7 +48,7 @@ jobs:
           grep -q 'android.permission.POST_NOTIFICATIONS' "$RUNNER_TEMP/guardian-badging"
           mkdir -p build/download
           if [[ -f app/google-services.json ]]; then variant=pilot; else variant=preview; fi
-          cp "$apk" "build/download/SchoolTap-Guardian-0.1.0-$variant.apk"
+          cp "$apk" "build/download/SchoolTap-Guardian-0.2.0-$variant.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: SchoolTap-Guardian-Android

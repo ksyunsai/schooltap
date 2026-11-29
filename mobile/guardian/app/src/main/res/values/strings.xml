@@ -26,10 +26,11 @@
     <string name="back_to_alerts">Back to ride alerts</string>
     <string name="detail_title">Ride notification</string>
     <string name="link_title">Connect this phone</string>
-    <string name="link_help">Paste a one-time guardian invitation from your school. You can add an invitation for each child.</string>
+    <string name="link_help">Enter the 8-character guardian code from your school. The hyphen is optional. You can also paste a previous long invitation.</string>
     <string name="unlink_confirm">Disconnect all linked children from this phone?</string>
     <string name="unlinked">SchoolTap ride alerts have been disconnected.</string>
-    <string name="invite_hint">One-time guardian invitation</string>
+    <string name="invite_hint">Guardian code (e.g. ABCD-EFGH)</string>
+    <string name="invite_error">Enter all 8 letters or digits, or paste the full previous invitation.</string>
     <string name="link_action">Connect with invitation</string>
     <string name="link_busy">Connecting…</string>
     <string name="link_error">Couldn’t connect. Check your invitation and internet connection, then try again.</string>

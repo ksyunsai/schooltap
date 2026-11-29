@@ -26,10 +26,11 @@
     <string name="back_to_alerts">승하차 알림 화면으로</string>
     <string name="detail_title">알림 내용</string>
     <string name="link_title">학원 연결</string>
-    <string name="link_help">학원에서 개별로 받은 보호자용 일회성 초대장을 붙여 넣어 주세요. 형제·자매도 초대장으로 추가할 수 있어요.</string>
+    <string name="link_help">학원에서 받은 학부모 초대 코드 8자리를 입력하세요. 하이픈은 생략해도 돼요. 이전에 받은 긴 초대장도 붙여 넣을 수 있어요.</string>
     <string name="unlink_confirm">이 휴대폰에서 연결한 모든 아이의 알림을 해제할까요?</string>
     <string name="unlinked">이 휴대폰의 승하차 알림 연결을 해제했어요.</string>
-    <string name="invite_hint">보호자용 일회성 초대장</string>
+    <string name="invite_hint">학부모 초대 코드 (예: ABCD-EFGH)</string>
+    <string name="invite_error">영문·숫자 8자리 또는 기존 초대장 전체를 입력해 주세요.</string>
     <string name="link_action">초대장으로 연결</string>
     <string name="link_busy">연결 중…</string>
     <string name="link_error">연결하지 못했어요. 초대장과 인터넷 연결을 확인한 뒤 다시 시도해 주세요.</string>

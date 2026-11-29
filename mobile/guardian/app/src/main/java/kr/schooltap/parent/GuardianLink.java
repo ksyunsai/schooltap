@@ -39,7 +39,9 @@ import javax.net.ssl.HttpsURLConnection;
 final class GuardianLink {
     interface Callback { void complete(boolean success); }
     interface SyncCallback { void complete(boolean retry); }
-    private static final String ENDPOINT = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/guardian-device";
+    private static final String FUNCTIONS = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/";
+    private static final String DEVICE_ENDPOINT = FUNCTIONS + "guardian-device";
+    private static final String SHORT_CODE_ENDPOINT = FUNCTIONS + "pilot-short-code";
     private static final String KEY_ALIAS = "schooltap.guardian.device.v1";
     private static final int JOB_ID = 1398030416;
     private static final int URL64 = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
@@ -57,8 +59,8 @@ final class GuardianLink {
 
     static void enroll(Context context, String code, String lang, Callback done) {
         Context ctx = context.getApplicationContext();
-        String invitation = code == null ? "" : code.trim();
-        if (!configured() || !invitation.matches("[A-Za-z0-9_-]{43}")) {
+        String invitation = GuardianInvitation.normalize(code);
+        if (!configured() || invitation == null) {
             complete(done, false);
             return;
         }
@@ -78,9 +80,12 @@ final class GuardianLink {
                 if (!prefs.edit().putString("lang", language).putBoolean("recover", true).commit()) {
                     throw new IOException("Could not save enrollment state");
                 }
-                JSONObject response = post(new JSONObject().put("action", "pair")
-                        .put("pairCode", invitation).put("deviceSecret", secret)
-                        .put("token", currentToken()).put("lang", language));
+                boolean shortCode = invitation.length() == 9;
+                JSONObject payload = new JSONObject().put("deviceSecret", secret)
+                        .put("token", currentToken()).put("lang", language);
+                if (shortCode) payload.put("action", "pair_guardian").put("code", invitation);
+                else payload.put("action", "pair").put("pairCode", invitation);
+                JSONObject response = post(shortCode ? SHORT_CODE_ENDPOINT : DEVICE_ENDPOINT, payload);
                 storeBinding(prefs, response);
                 FirebaseMessaging.getInstance().setAutoInitEnabled(true);
                 accepted = true;
@@ -147,14 +152,14 @@ final class GuardianLink {
             }
             JSONObject body = new JSONObject().put("deviceSecret", secret);
             if (revoking) {
-                post(body.put("action", "revoke"));
+                post(DEVICE_ENDPOINT, body.put("action", "revoke"));
                 FirebaseMessaging.getInstance().setAutoInitEnabled(false);
                 // Remove the SDK token before allowing a different school account to reuse this installation.
                 Tasks.await(FirebaseMessaging.getInstance().deleteToken(), 20, TimeUnit.SECONDS);
                 prefs.edit().remove("secret").remove("revoking").remove("binding").remove("recover").apply();
             } else {
                 String lang = prefs.getString("lang", normalizeLang(Locale.getDefault().getLanguage()));
-                storeBinding(prefs, post(body.put("action", "refresh").put("token", currentToken()).put("lang", lang)));
+                storeBinding(prefs, post(DEVICE_ENDPOINT, body.put("action", "refresh").put("token", currentToken()).put("lang", lang)));
                 FirebaseMessaging.getInstance().setAutoInitEnabled(true);
             }
             return false;
@@ -203,8 +208,8 @@ final class GuardianLink {
         HttpFailure(int status) { super("Device registration rejected"); this.status = status; }
         boolean transientError() { return status == 408 || status == 429 || status >= 500; }
     }
-    private static JSONObject post(JSONObject payload) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(ENDPOINT).openConnection();
+    private static JSONObject post(String endpoint, JSONObject payload) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(endpoint).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(10000);
