@@ -2667,6 +2667,7 @@
 
       const buildRoleUrl = (roleType, inviteCodeOpt = '') => {
         let u = `${effectiveBaseUrl}?role=${roleType}&schoolId=${encodeURIComponent(schoolId)}&lang=${lang}&sbUrl=${encodeURIComponent(sbUrl)}&sbKey=${encodeURIComponent(sbKey)}`;
+        if (guardianPilot && roleType === 'READER') u += '&guardianPilot=1';
         if (['PARENT', 'READER'].includes(roleType) && validPushPublicKey(vapidPubKey)) {
           u += '&vapid=' + encodeURIComponent(vapidPubKey);
         }
