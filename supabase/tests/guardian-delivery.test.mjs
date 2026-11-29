@@ -25,7 +25,7 @@ test('only authenticated stored events reach linked recipients; replays keep opa
   const calls = [], sent = [];
   const db = async (url, opts) => {
     calls.push([url, opts]);
-    if (url.pathname.endsWith('/schooltap_ride_logs')) {
+    if (url.pathname.endsWith('/schooltap_guardian_vehicle_rides')) {
       assert.equal(url.searchParams.get('id'), 'eq.' + ride.id);
       return Response.json([ride]);
     }

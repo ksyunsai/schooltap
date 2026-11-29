@@ -3,6 +3,7 @@
 -- select * from public.schooltap_issue_reader_push_code('<school id>', '<vehicle id>');
 -- Deliver the code privately to the operator of that vehicle. Retain the credential_id
 -- for revocation: select public.schooltap_revoke_reader_push_code('<credential id>');
+
 begin;
 create schema if not exists schooltap_guardian_reader_private;
 revoke all on schema schooltap_guardian_reader_private from public, anon, authenticated;
@@ -28,6 +29,22 @@ alter table schooltap_guardian_reader_private.credential enable row level securi
 alter table schooltap_guardian_reader_private.receipt enable row level security;
 revoke all on all tables in schema schooltap_guardian_reader_private from public, anon, authenticated;
 grant select, insert, update on all tables in schema schooltap_guardian_reader_private to service_role;
+
+-- Let the delivery service see only recent physical taps for linked students
+-- on a vehicle with an active credential. The base ride table keeps its grants.
+create view public.schooltap_guardian_vehicle_rides with (security_barrier = true) as
+select r.id, r.school_id, r.student_id, r.vehicle_id, r.event_type, r.tagged_at_ms, r.auto_gps, r.created_at
+from public.schooltap_ride_logs r
+where r.event_type in ('BOARD', 'ALIGHT')
+  and r.created_at between now() - interval '30 minutes' and now() + interval '1 minute'
+  and r.id = 'nfc-' || r.student_id || '-' || r.tagged_at_ms::text
+  and exists (select 1 from schooltap_guardian_reader_private.credential c
+              where c.school_id = r.school_id and c.vehicle_id = r.vehicle_id
+                and c.revoked_at is null and c.expires_at > now())
+  and exists (select 1 from schooltap_guardian.links l
+              where l.school_id = r.school_id and l.student_id = r.student_id);
+revoke all on public.schooltap_guardian_vehicle_rides from public, anon, authenticated;
+grant select on public.schooltap_guardian_vehicle_rides to service_role;
 
 create function public.schooltap_issue_reader_push_code(p_school_id text, p_vehicle_id text)
 returns table (credential_id uuid, reader_code text) language plpgsql security invoker set search_path = '' as $$
@@ -57,7 +74,7 @@ begin
       and revoked_at is null and expires_at > now() for share;
   if not found then return 'denied'; end if;
   if p_ride_id is null then return 'ready'; end if;
-  perform 1 from public.schooltap_ride_logs r join public.schooltap_students s
+  perform 1 from public.schooltap_guardian_vehicle_rides r join public.schooltap_students s
     on s.id = r.student_id and s.school_id = r.school_id
     where r.id = p_ride_id and r.school_id = p_school_id and r.vehicle_id = p_vehicle_id
       and r.event_type in ('BOARD', 'ALIGHT')

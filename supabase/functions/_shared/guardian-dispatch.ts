@@ -57,7 +57,7 @@ export function createGuardianDispatcher({ projectUrl, serviceKey, dispatchSecre
       return response(400, { error: 'A school and saved ride are required' });
     }
     try {
-      const url = new URL('schooltap_ride_logs', rest);
+      const url = new URL('schooltap_guardian_vehicle_rides', rest);
       url.search = new URLSearchParams({ select: fields, school_id: 'eq.' + body.school_id, id: 'eq.' + body.ride_id, limit: '1' }).toString();
       const rows = await (await callDb(url)).json();
       const ride: RideRow | undefined = rows[0];

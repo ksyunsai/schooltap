@@ -1,4 +1,6 @@
 // Deploy with --no-verify-jwt: this endpoint authenticates a vehicle-scoped opaque credential.
+import { guardianDispatchSecret } from '../_shared/guardian-channel.ts';
+
 const webOrigin = "https://ksyunsai.github.io";
 const cors = {
   "Access-Control-Allow-Origin": webOrigin,
@@ -22,8 +24,7 @@ Deno.serve(async (request) => {
   if (Number(request.headers.get("content-length")) > 2048) return reply(413, "invalid");
   const base = Deno.env.get("SUPABASE_URL");
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const dispatch = Deno.env.get("SCHOOLTAP_GUARDIAN_DISPATCH_SECRET");
-  if (!base || !service || !dispatch || dispatch.length < 32) return reply(503, "unavailable");
+  if (!base || !service) return reply(503, "unavailable");
   const serviceHeaders = { "Content-Type": "application/json", apikey: service, Authorization: `Bearer ${service}` };
   const rpc = (fn: string, args: Record<string, unknown>) => fetch(`${base}/rest/v1/rpc/${fn}`, {
     method: "POST", headers: serviceHeaders, redirect: "error", body: JSON.stringify(args),
@@ -57,10 +58,15 @@ Deno.serve(async (request) => {
     const state = await check.json();
     if (state === "denied") return reply(403, "denied");
     if (state === "busy") return reply(503, "busy");
-    if (state === "done" || (state === "ready" && action === "check")) return reply(200, "ok");
+    if (state === "ready" && action === "check") {
+      const senderConfigured = Boolean(Deno.env.get("SCHOOLTAP_FCM_SERVICE_ACCOUNT_JSON")?.trim());
+      return Response.json({ status: "ok", sender_configured: senderConfigured }, { headers: cors });
+    }
+    if (state === "done") return reply(200, "ok");
     if (state !== "claimed" || action !== "tap") return reply(503, "unavailable");
     let sent = false;
     try {
+      const dispatch = await guardianDispatchSecret(service);
       const response = await fetch(`${base}/functions/v1/guardian-ride-dispatch`, {
         method: "POST", redirect: "error",
         headers: { ...serviceHeaders, "X-SchoolTap-Dispatch": dispatch },
