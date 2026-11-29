@@ -84,7 +84,7 @@ final class RideAlerts {
         long now = System.currentTimeMillis();
         long cutoff = now - 24L * 60 * 60 * 1000;
         if (receipts.getLong(receipt, 0) >= cutoff) return;
-        RideHistory.record(context, binding, eventId, kind, now);
+        RideHistory.record(context, binding, eventId, kind, now, language);
         if (post(context, kind, eventId, language, binding)) {
             SharedPreferences.Editor update = receipts.edit();
             for (Map.Entry<String, ?> saved : receipts.getAll().entrySet()) {

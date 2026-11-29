@@ -14,11 +14,13 @@ final class RideHistory {
         final String eventId;
         final String kind;
         final long received;
+        final String language;
 
-        Entry(String eventId, String kind, long received) {
+        Entry(String eventId, String kind, long received, String language) {
             this.eventId = eventId;
             this.kind = kind;
             this.received = received;
+            this.language = language;
         }
     }
 
@@ -37,11 +39,11 @@ final class RideHistory {
             JSONArray rows = new JSONArray(prefs(context).getString(binding, "[]"));
             for (int i = 0; i < rows.length() && result.size() < 20; i++) {
                 JSONArray row = rows.optJSONArray(i);
-                if (row == null || row.length() != 3) continue;
+                if (row == null || row.length() < 3) continue;
                 String kind = row.optString(1);
                 long received = row.optLong(2);
                 if (received >= cutoff && RideAlerts.copy(kind) != null && !RideAlerts.SAMPLE.equals(kind))
-                    result.add(new Entry(row.getString(0), kind, received));
+                    result.add(new Entry(row.getString(0), kind, received, row.optString(3, RideAlerts.appLanguage(context))));
             }
         } catch (JSONException invalid) {
             // Ignore incomplete entries left by an interrupted or older local build.
@@ -49,14 +51,14 @@ final class RideHistory {
         return result;
     }
 
-    static synchronized void record(Context context, String binding, String eventId, String kind, long now) {
+    static synchronized void record(Context context, String binding, String eventId, String kind, long now, String language) {
         if (!binding.equals(GuardianLink.bindingId(context))) return;
         List<Entry> existing = recent(context);
         for (Entry entry : existing) if (entry.eventId.equals(eventId)) return;
-        JSONArray rows = new JSONArray().put(new JSONArray().put(eventId).put(kind).put(now));
+        JSONArray rows = new JSONArray().put(new JSONArray().put(eventId).put(kind).put(now).put(language));
         for (Entry entry : existing) {
             if (rows.length() >= 20) break;
-            rows.put(new JSONArray().put(entry.eventId).put(entry.kind).put(entry.received));
+            rows.put(new JSONArray().put(entry.eventId).put(entry.kind).put(entry.received).put(entry.language));
         }
         prefs(context).edit().clear().putString(binding, rows.toString()).apply();
     }

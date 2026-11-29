@@ -71,9 +71,11 @@ public final class MainActivity extends Screen {
             java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
             for (RideHistory.Entry entry : entries) {
                 int[] copy = RideAlerts.copy(entry.kind);
-                TextView summary = addText(copy[0], 16, true, 12);
+                String binding = GuardianLink.bindingId(this);
+                Button summary = button(copy[0], false, 10, view -> startActivity(new Intent(this, AlertActivity.class)
+                        .putExtra("event", entry.kind).putExtra("lang", entry.language).putExtra("binding", binding)));
                 java.util.Date received = new java.util.Date(entry.received);
-                summary.setText(getString(R.string.history_row, getString(copy[0]), date.format(received), time.format(received)));
+                summary.setText(getString(R.string.history_row, RideAlerts.localized(this, entry.language).getString(copy[0]), date.format(received), time.format(received)));
             }
             button(R.string.manage_connection, false, 22, view -> { managing = true; show(); });
             return;
