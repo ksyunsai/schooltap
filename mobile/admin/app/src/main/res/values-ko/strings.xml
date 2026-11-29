@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">스쿨탭 관리자</string>
+    <string name="app_name">스쿨탭 운영</string>
     <string name="pilot">테스트 학원</string>
     <string name="start">관리자로 연결</string>
-    <string name="enter_help">이 테스트 학원에서 발급한 관리자 인증코드를 입력하세요.</string>
-    <string name="hint">관리자 인증코드 (sta1_…)</string>
+    <string name="enter_help">관리자용 코드 8자리를 입력하세요. 기사님은 아래 차량 모드를 열어 주세요.</string>
+    <string name="hint">관리자 코드 (XXXX-XXXX)</string>
     <string name="activate">관리자 연결</string>
-    <string name="invalid">sta1_로 시작하는 관리자 인증코드 전체를 입력하세요.</string>
+    <string name="invalid">관리자 코드 8자리를 모두 입력하세요. 기존에 받은 긴 코드도 붙여 넣을 수 있어요.</string>
     <string name="checking">학원 연결을 확인하는 중…</string>
     <string name="waiting">스쿨탭 서버에 연결하는 중…</string>
     <string name="retry">연결 상태 새로고침</string>
@@ -21,16 +21,16 @@
     <string name="connected">학원 연결됨</string>
     <string name="section">기기와 초대장</string>
     <string name="web">통합 관리자 화면 열기 (웹)</string>
-    <string name="reader">차량 단말기 열기 (웹)</string>
+    <string name="reader">차량 모드 열기 (웹)</string>
     <string name="unlink">이 휴대폰의 관리자 연결 해제</string>
-    <string name="unlink_text">이 휴대폰에 저장된 관리자 인증코드를 지울까요? 인증코드를 다시 입력하면 연결할 수 있어요.</string>
+    <string name="unlink_text">이 휴대폰의 관리자 연결을 해제할까요? 다시 연결하려면 유효한 관리자 코드가 필요해요.</string>
     <string name="cancel">취소</string>
     <string name="disconnect">연결 해제</string>
     <string name="permission_error">관리자 인증코드가 만료되었거나 올바르지 않아요. 유효한 코드로 연결해 주세요.</string>
     <string name="network">서버 응답을 확인하지 못했어요. 인터넷 연결을 확인한 뒤 새로고침해 주세요.</string>
     <string name="storage">이 휴대폰에 관리자 연결을 안전하게 저장하지 못했어요. 다시 연결해 주세요.</string>
     <string name="conflict">키링을 등록할 수 없어요. 새로고침해 기존 등록을 확인해 주세요.</string>
-    <string name="limited">발급 요청이 많아요. 잠시 후 다시 시도해 주세요.</string>
+    <string name="limited">요청이 많아요. 잠시 후 다시 시도해 주세요.</string>
     <string name="failed">서버에서 요청을 처리하지 못했어요. 새로고침한 뒤 다시 시도해 주세요.</string>
     <string name="guardian_result">학부모용 일회용 초대장</string>
     <string name="vehicle_result">차량용 인증코드</string>

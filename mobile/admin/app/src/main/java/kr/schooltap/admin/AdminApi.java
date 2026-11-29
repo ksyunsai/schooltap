@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
 final class AdminApi {
-    private static final String ENDPOINT = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/guardian-pilot-admin";
+    private static final String BASE = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/";
 
     static final class Result {
         final int status;
@@ -22,8 +22,21 @@ final class AdminApi {
         }
     }
 
+    static Result activate(String code, String deviceSecret) throws Exception {
+        JSONObject body = new JSONObject().put("action", "activate_admin").put("code", code)
+                .put("deviceSecret", deviceSecret);
+        return call("pilot-short-code", null, body);
+    }
+
     static Result post(String credential, String action, String uid) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(ENDPOINT).openConnection();
+        JSONObject body = new JSONObject().put("action", action);
+        if (uid != null) body.put("uid", uid);
+        boolean issuing = "issue_guardian".equals(action) || "issue_vehicle".equals(action);
+        return call(issuing ? "pilot-short-code" : "guardian-pilot-admin", credential, body);
+    }
+
+    private static Result call(String endpoint, String credential, JSONObject body) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(BASE + endpoint).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
@@ -31,11 +44,9 @@ final class AdminApi {
             connection.setReadTimeout(18000);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
-            connection.setRequestProperty("Authorization", "Bearer " + credential);
+            if (credential != null) connection.setRequestProperty("Authorization", "Bearer " + credential);
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("Accept", "application/json");
-            JSONObject body = new JSONObject().put("action", action);
-            if (uid != null) body.put("uid", uid);
             byte[] encoded = body.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(encoded.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(encoded); }

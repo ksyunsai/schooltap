@@ -38,6 +38,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final String SHORT_CODE = "[A-HJKMNP-Z2-9]{8}";
+    private static final String ADMIN_KEY = "sta1_[0-9a-f]{64}";
     private static final int INK = Color.rgb(27, 44, 41);
     private static final int SUBTLE = Color.rgb(57, 80, 73);
     private static final int GREEN = Color.rgb(22, 77, 69);
@@ -56,6 +58,14 @@ public final class MainActivity extends Activity {
     private LinearLayout panel;
     private TextView feedback;
     private EditText input;
+
+    private static String compactCode(String input) {
+        return input.trim().replaceAll("[-\\s]", "").toUpperCase(Locale.ROOT);
+    }
+
+    private static String groupedCode(String compact) {
+        return compact.substring(0, 4) + "-" + compact.substring(4);
+    }
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -146,19 +156,24 @@ public final class MainActivity extends Activity {
             input.setSingleLine(true);
             input.setHint(R.string.hint);
             input.setSaveEnabled(false);
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS |
+                    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
             if (Build.VERSION.SDK_INT >= 26) input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             input.setMinHeight(dp(52));
             panel.addView(input);
             button(R.string.activate, true, () -> {
                 String candidate = input.getText().toString().trim();
-                if (!candidate.matches("sta1_[0-9a-f]{64}")) {
+                String compact = compactCode(candidate);
+                if (candidate.matches(ADMIN_KEY)) {
+                    request(candidate, "status", null);
+                } else if (compact.matches(SHORT_CODE)) {
+                    request(groupedCode(compact), "activate_admin", null);
+                } else {
                     input.requestFocus();
                     input.setError(getString(R.string.invalid));
-                    return;
                 }
-                request(candidate, "status", null);
             });
+            button(R.string.reader, false, () -> openWeb("READER"));
         } else if (status != null) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -212,7 +227,8 @@ public final class MainActivity extends Activity {
         feedback.setText("status".equals(action) ? R.string.checking : R.string.waiting);
         worker.execute(() -> {
             try {
-                AdminApi.Result result = AdminApi.post(key, action, uid);
+                AdminApi.Result result = "activate_admin".equals(action)
+                        ? AdminApi.activate(key, access.installationSecret()) : AdminApi.post(key, action, uid);
                 runOnUiThread(() -> finish(key, action, result));
             } catch (Exception e) {
                 runOnUiThread(() -> finish(key, action, null));
@@ -229,7 +245,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if (result.status == 401 || result.status == 403) {
-            forget(getString(R.string.permission_error));
+            if (credential != null) forget(getString(R.string.permission_error));
+            else feedback.setText(R.string.permission_error);
             return;
         }
         if (result.data == null) {
@@ -238,7 +255,17 @@ public final class MainActivity extends Activity {
             return;
         }
         try {
-            if ("status".equals(action)) {
+            if ("activate_admin".equals(action)) {
+                String exchanged = result.data.getString("credential");
+                if (!exchanged.matches(ADMIN_KEY)) throw new JSONException("Invalid admin credential");
+                try { access.save(exchanged); } catch (Exception e) {
+                    feedback.setText(R.string.storage);
+                    return;
+                }
+                credential = exchanged;
+                render(null);
+                request(exchanged, "status", null);
+            } else if ("status".equals(action)) {
                 JSONObject data = result.data;
                 data.getString("student_name");
                 data.getInt("linked_devices");
@@ -260,11 +287,11 @@ public final class MainActivity extends Activity {
                 render(getString(R.string.tag_done));
             } else {
                 boolean guardian = "issue_guardian".equals(action);
-                String code = result.data.getString("code");
-                if (!code.matches(guardian ? "[A-Za-z0-9_-]{43}" : "stv1_[0-9a-f]{64}")) throw new JSONException("Invalid code");
+                String compact = compactCode(result.data.getString("code"));
+                if (!compact.matches(SHORT_CODE)) throw new JSONException("Invalid code");
                 String expires = result.data.getString("expires_at");
                 feedback.setText("");
-                showCode(guardian, code, expires);
+                showCode(guardian, groupedCode(compact), expires);
             }
         } catch (JSONException e) {
             feedback.setText(R.string.failed);
@@ -286,7 +313,7 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(24), 0, dp(24), dp(8));
         text(content, getString(guardian ? R.string.guardian_help : R.string.vehicle_help), 16, false, 12);
-        TextView value = text(content, code, 16, false, 10);
+        TextView value = text(content, code, 26, true, 10);
         value.setTypeface(Typeface.MONOSPACE);
         value.setTextIsSelectable(true);
         text(content, getString(R.string.until, dateLabel(expires)), 14, false, 8);

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
+import java.security.SecureRandom;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -41,14 +42,8 @@ final class DeviceAccess {
     }
 
     String read() {
-        String iv = prefs.getString("iv", null);
-        String text = prefs.getString("ciphertext", null);
-        if (iv == null || text == null) return null;
         try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key(false),
-                    new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
-            return new String(cipher.doFinal(Base64.decode(text, Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            return readValue("");
         } catch (Exception e) {
             clear();
             return null;
@@ -56,11 +51,37 @@ final class DeviceAccess {
     }
 
     void save(String credential) throws Exception {
+        saveValue("", credential);
+    }
+
+    // Keep a stable proof for idempotent retries, including after an app restart.
+    synchronized String installationSecret() throws Exception {
+        String secret = readValue("claim_");
+        if (secret == null) {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            secret = Base64.encodeToString(random, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            saveValue("claim_", secret);
+        }
+        return secret;
+    }
+
+    private String readValue(String prefix) throws Exception {
+        String iv = prefs.getString(prefix + "iv", null);
+        String text = prefs.getString(prefix + "ciphertext", null);
+        if (iv == null || text == null) return null;
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key(false),
+                new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
+        return new String(cipher.doFinal(Base64.decode(text, Base64.NO_WRAP)), StandardCharsets.UTF_8);
+    }
+
+    private void saveValue(String prefix, String value) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key(true));
-        byte[] encrypted = cipher.doFinal(credential.getBytes(StandardCharsets.UTF_8));
-        if (!prefs.edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-                .putString("ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
+        byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+        if (!prefs.edit().putString(prefix + "iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+                .putString(prefix + "ciphertext", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
             throw new GeneralSecurityException("Could not persist device authorization");
     }
 

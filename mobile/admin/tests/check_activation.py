@@ -59,6 +59,8 @@ def main():
                 and node.get('enabled') == 'true')
 
     find_control(lambda n: n.get('text') in {'Connect as an administrator', '관리자로 연결'})
+    find_control(lambda n: n.get('class') == 'android.widget.Button'
+                 and n.get('text', '').casefold() in {'vehicle mode (web)', '차량 모드 열기 (웹)'})
     tap(find_control(is_input))
     adb('shell', 'input', 'text', 'invalid')
     tap(find_control(is_action))

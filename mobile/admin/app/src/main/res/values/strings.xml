@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">SchoolTap Admin</string>
+    <string name="app_name">SchoolTap Operations</string>
     <string name="pilot">Pilot academy</string>
     <string name="start">Connect as an administrator</string>
-    <string name="enter_help">Enter the admin code issued for this test academy.</string>
-    <string name="hint">Admin code (sta1_…)</string>
+    <string name="enter_help">Enter the two groups of four characters from your admin invitation. Drivers can go straight to vehicle mode.</string>
+    <string name="hint">Admin code (XXXX-XXXX)</string>
     <string name="activate">Connect</string>
-    <string name="invalid">Enter the full admin code beginning with sta1_.</string>
+    <string name="invalid">Enter all eight characters from your admin invitation or paste your earlier admin code.</string>
     <string name="checking">Checking the academy connection…</string>
     <string name="waiting">Contacting SchoolTap…</string>
     <string name="retry">Refresh connection</string>
@@ -21,16 +21,16 @@
     <string name="connected">Academy connected</string>
     <string name="section">Devices and invitations</string>
     <string name="web">Open integrated admin (web)</string>
-    <string name="reader">Open vehicle terminal (web)</string>
+    <string name="reader">Vehicle mode (web)</string>
     <string name="unlink">Remove admin access from this phone</string>
-    <string name="unlink_text">Remove the saved admin code from this phone? You can reconnect by entering it again.</string>
+    <string name="unlink_text">Remove admin access from this phone? You will need a valid admin code to reconnect.</string>
     <string name="cancel">Cancel</string>
     <string name="disconnect">Disconnect</string>
     <string name="permission_error">The admin code is expired or invalid. Enter a valid code to connect.</string>
     <string name="network">Could not confirm the server response. Check your connection and refresh.</string>
     <string name="storage">Could not save access securely on this phone. Please try connecting again.</string>
     <string name="conflict">This keyring could not be assigned. Refresh to check the existing registration.</string>
-    <string name="limited">Too many requests. Wait before issuing another code.</string>
+    <string name="limited">Too many attempts. Wait a while and try again.</string>
     <string name="failed">The server could not complete this request. Refresh and try again.</string>
     <string name="guardian_result">Guardian invitation</string>
     <string name="vehicle_result">Vehicle code</string>
