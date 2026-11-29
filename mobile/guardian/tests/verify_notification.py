@@ -54,18 +54,15 @@ def main(artifact_dir):
         raise AssertionError("Android did not post the SchoolTap package's sample notification")
     print("Android notification owner verified: kr.schooltap.parent; channel schooltap_rides")
 
-    adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    adb("shell", "cmd", "statusbar", "expand-notifications")
-    tap_matching(lambda node: node.get("text") in {"SchoolTap test alert", "스쿨탭 테스트 알림"})
-    for _ in range(10):
-        activities = adb("shell", "dumpsys", "activity", "activities")
-        if any((PACKAGE + "/.AlertActivity" in line or PACKAGE + "/" + PACKAGE + ".AlertActivity" in line)
-               and ("mResumedActivity" in line or "topResumedActivity" in line)
-               for line in activities.splitlines()):
-            print("Tapping the SchoolTap notification opened the native alert detail")
-            return
-        time.sleep(0.5)
-    raise AssertionError("The test alert did not open the native detail activity")
+    # The emulator's notification shade and its accessibility tree vary by image.
+    # Exercise the contentIntent retrieved from the app's real Android notification record.
+    probe, = pathlib.Path("guardian-probe").glob("*.apk")
+    adb("install", str(probe))
+    result = adb("shell", "am", "instrument", "-w",
+                 PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe")
+    if "SCHOOLTAP_QA_OK" not in result:
+        raise AssertionError(result[-1800:])
+    print("Android notification contentIntent launched native AlertActivity")
 
 
 if __name__ == "__main__":

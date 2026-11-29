@@ -30,6 +30,7 @@ android {
         targetSdk 36
         versionCode 1
         versionName '0.1.0'
+        testInstrumentationRunner 'kr.schooltap.parent.qa.NotificationProbe'
         buildConfigField 'boolean', 'FCM_CONFIGURED', firebaseConfigured.toString()
     }
     buildFeatures {
