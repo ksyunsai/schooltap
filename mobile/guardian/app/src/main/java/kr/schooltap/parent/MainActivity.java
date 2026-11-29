@@ -3,6 +3,7 @@ package kr.schooltap.parent;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -21,6 +22,18 @@ public final class MainActivity extends Screen {
     private EditText invitation;
     private Button connect;
     private boolean busy;
+    private boolean managing;
+    private boolean showingHome;
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed = (prefs, key) -> {
+        if (busy || isFinishing() || isDestroyed()) return;
+        boolean linked = GuardianLink.isLinked(this);
+        if (prefs == RideHistory.prefs(this)) {
+            if (showingHome) show();
+        } else if ("binding".equals(key) || "revoking".equals(key)) {
+            if (!linked) managing = false;
+            if (showingHome != (linked && !managing)) show();
+        }
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -30,11 +43,45 @@ public final class MainActivity extends Screen {
 
     @Override protected void onStart() {
         super.onStart();
+        RideHistory.prefs(this).registerOnSharedPreferenceChangeListener(changed);
+        GuardianLink.prefs(this).registerOnSharedPreferenceChangeListener(changed);
+        boolean linked = GuardianLink.isLinked(this);
+        if (!linked) managing = false;
+        if (!busy && (showingHome || (linked && !managing))) show();
         if (GuardianLink.configured()) GuardianLink.refresh(this, RideAlerts.appLanguage(this));
     }
 
+    @Override protected void onStop() {
+        RideHistory.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
+        GuardianLink.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
+        super.onStop();
+    }
+
     private void show() {
+        showingHome = GuardianLink.isLinked(this) && !managing;
+        invitation = null;
+        connect = null;
+        if (showingHome) {
+            screen(R.string.home_title);
+            addText(R.string.link_ok, 15, false, 10);
+            addText(R.string.recent_title, 20, true, 24);
+            java.util.List<RideHistory.Entry> entries = RideHistory.recent(this);
+            if (entries.isEmpty()) addText(R.string.recent_empty, 16, false, 10);
+            java.text.DateFormat date = android.text.format.DateFormat.getDateFormat(this);
+            java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
+            for (RideHistory.Entry entry : entries) {
+                int[] copy = RideAlerts.copy(entry.kind);
+                TextView summary = addText(copy[0], 16, true, 12);
+                java.util.Date received = new java.util.Date(entry.received);
+                summary.setText(getString(R.string.history_row, getString(copy[0]), date.format(received), time.format(received)));
+            }
+            button(R.string.manage_connection, false, 22, view -> { managing = true; show(); });
+            return;
+        }
         screen(R.string.screen_title);
+        if (managing && GuardianLink.isLinked(this)) {
+            button(R.string.back_home, true, 12, view -> { if (!busy) { managing = false; show(); } });
+        }
         addText(R.string.screen_intro, 17, false, 14);
         button(R.string.test_button, true, 26, view -> permissionThen(TEST_PERMISSION)).setId(R.id.test_notification);
         notice = addText(R.string.help_test, 14, false, 10);
@@ -94,8 +141,13 @@ public final class MainActivity extends Screen {
             GuardianLink.enroll(this, code, RideAlerts.appLanguage(this), success -> {
                 if (isFinishing() || isDestroyed()) return;
                 busy = false;
-                if (success) show(); else connect.setEnabled(true);
-                notice.setText(success ? R.string.link_ok : R.string.link_error);
+                if (success) {
+                    managing = false;
+                    show();
+                } else {
+                    connect.setEnabled(true);
+                    notice.setText(R.string.link_error);
+                }
             });
         }
     }
@@ -115,6 +167,7 @@ public final class MainActivity extends Screen {
                     GuardianLink.unlink(this, success -> {
                         if (isFinishing() || isDestroyed()) return;
                         busy = false;
+                        managing = false;
                         getSystemService(android.app.NotificationManager.class).cancelAll();
                         show();
                         notice.setText(success ? R.string.unlinked : R.string.unlink_error);

@@ -80,7 +80,7 @@ final class GuardianLink {
                 if (!prefs.edit().putString("lang", language).putBoolean("recover", true).commit()) {
                     throw new IOException("Could not save enrollment state");
                 }
-                boolean shortCode = invitation.length() == 9;
+                boolean shortCode = invitation.length() == 4 || invitation.length() == 9;
                 JSONObject payload = new JSONObject().put("deviceSecret", secret)
                         .put("token", currentToken()).put("lang", language);
                 if (shortCode) payload.put("action", "pair_guardian").put("code", invitation);
@@ -124,6 +124,7 @@ final class GuardianLink {
             complete(done, false);
             return;
         }
+        RideHistory.clear(ctx);
         WORK.execute(() -> {
             boolean retry = synchronize(ctx);
             if (retry) schedule(ctx);
@@ -147,6 +148,7 @@ final class GuardianLink {
         try {
             String secret = deviceSecret(prefs, false);
             if (secret == null) {
+                RideHistory.clear(ctx);
                 prefs.edit().remove("revoking").remove("recover").remove("binding").apply();
                 return false;
             }
@@ -165,6 +167,7 @@ final class GuardianLink {
             return false;
         } catch (HttpFailure failure) {
             if (failure.status == 403 && !revoking) {
+                RideHistory.clear(ctx);
                 prefs.edit().remove("binding").remove("recover").apply();
             }
             return failure.transientError();
@@ -173,7 +176,7 @@ final class GuardianLink {
         }
     }
 
-    private static SharedPreferences prefs(Context ctx) {
+    static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
     }
     private static String normalizeLang(String lang) { return "ko".equals(lang) ? "ko" : "en"; }
