@@ -41,6 +41,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="./ride-stamps.js?rev=1"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
@@ -154,6 +155,14 @@
         updated_at: new Date().toISOString()
       };
     };
+
+    function notifySavedStamp(log) {
+      if ((log.type === 'BOARD' || log.type === 'ALIGHT') && log.id === `nfc-${log.studentId}-${log.tagTimeMs}`) {
+        window.dispatchEvent(new CustomEvent('schooltap:ride-stamp', {
+          detail: { schoolId: log.schoolId, studentId: log.studentId }
+        }));
+      }
+    }
 
     const mapLogFromDb = (row) => ({
       id: row.id,
@@ -937,6 +946,11 @@
       const [cloudModalOpen, setCloudModalOpen] = useState(false);
       const [publicSiteUrl, setPublicSiteUrl] = useState(() => localStorage.getItem('schooltap_public_url') || '');
       const sbClientRef = useRef(null);
+      const stampClientConfig = useRef(null);
+      const getStampClient = useCallback(() => {
+        const config = stampClientConfig.current;
+        return config && config.url === sbUrl && config.key === sbKey ? sbClientRef.current : null;
+      }, [sbUrl, sbKey]);
       const seenLogIdsRef = useRef(new Set());
       const localSelfActionIdsRef = useRef(new Set());
 
@@ -1444,6 +1458,7 @@
               .from('schooltap_ride_logs')
               .insert(payload);
             if (!error) {
+              notifySavedStamp(logObj);
               setLastTxDebug(isEn ? 'Ride saved · requesting push…' : '승하차 기록 저장 · 푸시 요청 중');
               const { data, error: pushError } = await client.functions.invoke('send-schooltap-push', { body: { record: payload } });
               if (pushError || data?.error || data?.ok === false || data?.success === false) {
@@ -1572,6 +1587,7 @@
 
           if (seenLogIdsRef.current.has(incomingLog.id)) return;
           seenLogIdsRef.current.add(incomingLog.id);
+          if (!isHistory) notifySavedStamp(incomingLog);
 
           setStudents((prev) =>
             prev.map((s) => {
@@ -1801,6 +1817,8 @@
         setCloudStatus('CONNECTING');
         const client = window.supabase.createClient(sbUrl, sbKey);
         sbClientRef.current = client;
+        stampClientConfig.current = { url: sbUrl, key: sbKey };
+        window.dispatchEvent(new Event('schooltap:ride-stamp'));
 
         let active = true;
 
@@ -2014,6 +2032,7 @@
         channel.subscribe((status) => {
           if (!active) return;
           if (status === 'SUBSCRIBED') {
+            window.dispatchEvent(new Event('schooltap:ride-stamp'));
             setCloudStatus('CONNECTED');
           }
         });
@@ -2375,8 +2394,8 @@
           await ndef.scan();
           setNfcScanning(true);
           ndef.onreading = (event) => {
-            const serial = event.serialNumber || 'NEW-TAG-' + Math.floor(1000 + Math.random() * 9000);
-            if (handleTagUidRef.current) handleTagUidRef.current(serial);
+            const serial = event.serialNumber;
+            if (serial && handleTagUidRef.current) handleTagUidRef.current(serial);
           };
           if ('wakeLock' in navigator) {
             try {
@@ -2500,7 +2519,7 @@
           syncSingleStudentToDb(updatedStudent);
 
           const newLog = {
-            id: `tap-${stu.id}-${nowMs}`,
+            id: `${bypassCooldown ? 'tap' : 'nfc'}-${stu.id}-${nowMs}`,
             schoolId,
             studentId: stu.id,
             studentName: isEn ? stu.nameEn : stu.nameKo,
@@ -2514,6 +2533,9 @@
             phraseIdx
           };
 
+          if (!bypassCooldown && !(sbUrl && sbKey)) {
+            window.SchoolTapStamps.recordLocal(schoolId, stu.id, nowMs);
+          }
           setLogs((prev) => [newLog, ...prev]);
           insertRideLogToDb(newLog);
 
@@ -2557,6 +2579,8 @@
           busCoords,
           currentBusObj,
           schoolId,
+          sbUrl,
+          sbKey,
           syncSingleStudentToDb,
           insertRideLogToDb,
           sName,
@@ -2923,6 +2947,18 @@
                 </div>
               </div>
             </div>
+
+            <window.SchoolTapStamps.Card
+              key={currentStudent.id}
+              studentId={currentStudent.id}
+              schoolId={sbUrl && sbKey ? currentStudent.schoolId || schoolId : schoolId}
+              studentName={curName}
+              inviteCode={currentStudent.inviteCode}
+              isEn={isEn}
+              cloudConfigured={Boolean(sbUrl && sbKey)}
+              projectUrl={sbUrl}
+              getClient={getStampClient}
+            />
 
             {parentTab === 'MAP' ? (
               <LiveBusRouteMap
