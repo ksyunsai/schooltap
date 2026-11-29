@@ -66,10 +66,10 @@
     if (!officialReader(url)) return null;
     const labels = isEn
       ? { title: 'Guardian app notifications', setup: 'Vehicle code for this session', connect: 'Connect vehicle',
-          disconnect: 'Disconnect', checking: 'Checking code…', ready: 'Vehicle connected.', invalid: 'Check the vehicle code and route.',
+          disconnect: 'Disconnect', checking: 'Checking code…', ready: 'Vehicle connected.', pending: 'Vehicle connected · Firebase sending setup pending.', invalid: 'Check the vehicle code and route.',
           failed: 'The native push request failed.', accepted: 'Native push request accepted.' }
       : { title: '보호자 전용 앱 알림', setup: '이번 운행의 차량 인증코드', connect: '차량 연결',
-          disconnect: '연결 해제', checking: '코드 확인 중…', ready: '차량이 연결되었습니다.', invalid: '차량 코드와 노선을 확인해 주세요.',
+          disconnect: '연결 해제', checking: '코드 확인 중…', ready: '차량이 연결되었습니다.', pending: '차량 연결됨 · Firebase 발송 설정 대기', invalid: '차량 코드와 노선을 확인해 주세요.',
           failed: '전용 앱 알림 요청에 실패했습니다.', accepted: '전용 앱 알림 요청을 접수했습니다.' };
     const connect = async (e) => {
       e.preventDefault();
@@ -83,8 +83,10 @@
         const response = await post(candidate, 'check');
         if (session !== candidate) return;
         if (!response.ok) throw Error();
+        const result = await response.json();
+        if (session !== candidate) return;
         candidate.ready = true;
-        publish('ready');
+        publish(result.sender_configured === false ? 'pending' : 'ready');
       } catch {
         if (session === candidate) { session = null; publish('invalid'); }
       }
