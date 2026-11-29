@@ -71,7 +71,18 @@ def main():
     launch()
     find_control(is_action)
     find_control(is_input)
-    print('Admin package launched and a malformed code did not activate the app.')
+    for example in ('a6k9', 'ABCD-EFGH'):
+        tap(find_control(is_input))
+        adb('shell', 'input', 'text', example)
+        tap(find_control(is_action))
+        # Offline requests reaching the network error prove the code passed local validation.
+        find_control(lambda n: n.get('text') in {
+            'Could not confirm the server response. Check your connection and refresh.',
+            '서버 응답을 확인하지 못했어요. 인터넷 연결을 확인한 뒤 새로고침해 주세요.',
+        })
+        adb('shell', 'am', 'force-stop', PACKAGE)
+        launch()
+    print('Four-character and older eight-character codes pass local validation.')
 
 
 if __name__ == '__main__':

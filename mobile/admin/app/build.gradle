@@ -8,8 +8,8 @@ android {
         applicationId 'kr.schooltap.admin'
         minSdk 24
         targetSdk 36
-        versionCode 2
-        versionName '0.2.0-pilot'
+        versionCode 3
+        versionName '0.2.1-pilot'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -38,7 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final String SHORT_CODE = "[A-HJKMNP-Z2-9]{8}";
+    private static final String SHORT_CODE = "(?:[A-HJKMNP-Z2-9]{4}|[A-HJKMNP-Z2-9]{8})";
     private static final String ADMIN_KEY = "sta1_[0-9a-f]{64}";
     private static final int INK = Color.rgb(27, 44, 41);
     private static final int SUBTLE = Color.rgb(57, 80, 73);
@@ -64,6 +64,7 @@ public final class MainActivity extends Activity {
     }
 
     private static String groupedCode(String compact) {
+        if (compact.length() == 4) return compact;
         return compact.substring(0, 4) + "-" + compact.substring(4);
     }
 

@@ -32,6 +32,7 @@ final class AdminApi {
         JSONObject body = new JSONObject().put("action", action);
         if (uid != null) body.put("uid", uid);
         boolean issuing = "issue_guardian".equals(action) || "issue_vehicle".equals(action);
+        if (issuing) body.put("code_format", "short4");
         return call(issuing ? "pilot-short-code" : "guardian-pilot-admin", credential, body);
     }
 

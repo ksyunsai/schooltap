@@ -2,10 +2,10 @@
     <string name="app_name">스쿨탭 운영</string>
     <string name="pilot">테스트 학원</string>
     <string name="start">관리자로 연결</string>
-    <string name="enter_help">관리자용 코드 8자리를 입력하세요. 기사님은 아래 차량 모드를 열어 주세요.</string>
-    <string name="hint">관리자 코드 (XXXX-XXXX)</string>
+    <string name="enter_help">영문과 숫자로 된 관리자 코드 4자리를 입력하세요. 기사님은 아래 차량 모드를 열어 주세요.</string>
+    <string name="hint">관리자 코드 (예: A6K9)</string>
     <string name="activate">관리자 연결</string>
-    <string name="invalid">관리자 코드 8자리를 모두 입력하세요. 기존에 받은 긴 코드도 붙여 넣을 수 있어요.</string>
+    <string name="invalid">관리자 코드 4자리를 확인해 주세요. 이전에 받은 코드는 원래 길이 그대로 입력하세요.</string>
     <string name="checking">학원 연결을 확인하는 중…</string>
     <string name="waiting">스쿨탭 서버에 연결하는 중…</string>
     <string name="retry">연결 상태 새로고침</string>

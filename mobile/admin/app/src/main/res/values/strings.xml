@@ -2,10 +2,10 @@
     <string name="app_name">SchoolTap Operations</string>
     <string name="pilot">Pilot academy</string>
     <string name="start">Connect as an administrator</string>
-    <string name="enter_help">Enter the two groups of four characters from your admin invitation. Drivers can go straight to vehicle mode.</string>
-    <string name="hint">Admin code (XXXX-XXXX)</string>
+    <string name="enter_help">Enter the four-character code from your admin invitation. Drivers can go straight to vehicle mode.</string>
+    <string name="hint">Admin code (e.g. A6K9)</string>
     <string name="activate">Connect</string>
-    <string name="invalid">Enter all eight characters from your admin invitation or paste your earlier admin code.</string>
+    <string name="invalid">Check your four-character admin code. If you have an older code, enter it in full.</string>
     <string name="checking">Checking the academy connection…</string>
     <string name="waiting">Contacting SchoolTap…</string>
     <string name="retry">Refresh connection</string>
