@@ -57,7 +57,7 @@ def main(artifact_dir):
     # The emulator's notification shade and its accessibility tree vary by image.
     # Exercise the contentIntent retrieved from the app's real Android notification record.
     probe, = pathlib.Path("guardian-probe").glob("*.apk")
-    adb("install", str(probe))
+    adb("install", "-t", str(probe))
     result = adb("shell", "am", "instrument", "-w",
                  PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe")
     if "SCHOOLTAP_QA_OK" not in result:
