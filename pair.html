@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#ffbf36">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>스쿨탭 · 앱 연결 코드</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin:0; background:#fffbef; color:#222936; font:1.05rem/1.6 system-ui,sans-serif; }
+    main { max-width:30rem; margin:clamp(2rem,10vh,6rem) auto; padding:0 1.5rem; }
+    header { display:flex; justify-content:space-between; align-items:center; }
+    header strong { font-size:1.1rem; }
+    select { background:transparent; color:inherit; border:1px solid #968a73; border-radius:.5rem; padding:.35rem; font:inherit; }
+    h1 { font-size:2rem; line-height:1.2; margin:2rem 0 1rem; }
+    label,button { font-weight:650; }
+    input,button { display:block; width:100%; padding:.8rem 1rem; border-radius:.7rem; font:inherit; }
+    input { margin:.35rem 0 .75rem; background:white; color:#222936; border:1px solid #756d60; font-size:1.35rem; }
+    #code { text-transform:uppercase; letter-spacing:.12em; }
+    button { border:0; background:#ffbf36; color:#222936; cursor:pointer; font-weight:700; }
+    :focus-visible { outline:3px solid #294e9e; outline-offset:2px; }
+    #status { min-height:1.6em; }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header><strong id="brand">스쿨탭</strong><select id="lang" aria-label="언어 / Language"><option value="ko">한국어</option><option value="en">English</option></select></header>
+  <h1 id="title">앱 연결 코드 복사</h1>
+  <p id="intro">입력란에 8자리라고 표시되는 스쿨탭 앱에서 쓰는 페이지예요. 학원에서 받은 네 글자를 입력하세요.</p>
+  <form id="pair" novalidate>
+    <label for="code" id="label">일회용 코드 4자리</label>
+    <input id="code" placeholder="A6K9" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done" aria-describedby="status">
+    <button id="copy" type="submit">앱에 붙여넣을 코드 복사</button>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <input id="manual" aria-label="복사할 코드 / Code to copy" type="text" readonly hidden>
+</main>
+<script>
+  const strings = {
+    ko: { brand:'스쿨탭', title:'앱 연결 코드 복사', intro:'입력란에 8자리라고 표시되는 스쿨탭 앱에서 쓰는 페이지예요. 학원에서 받은 네 글자를 입력하세요.', label:'일회용 코드 4자리', copy:'앱에 붙여넣을 코드 복사', invalid:'학원에서 받은 영문과 숫자 네 글자를 확인해 주세요.', done:'복사했어요. 스쿨탭 앱으로 돌아가 코드 입력란을 길게 눌러 붙여넣고 연결하세요.', manual:'아래 코드를 길게 눌러 복사한 뒤 스쿨탭 앱에 붙여넣으세요.' },
+    en: { brand:'SchoolTap', title:'Copy your pairing code', intro:'Use this page if your SchoolTap app asks for eight characters. Enter the four characters from your school.', label:'Four-character one-time code', copy:'Copy code for the app', invalid:'Check the four letters and digits from your school.', done:'Copied. Return to the SchoolTap app, press and hold the code field, paste, and connect.', manual:'Press and hold the code below to copy it, then paste it into the SchoolTap app.' }
+  };
+  const byId = id => document.getElementById(id);
+  const lang = byId('lang'), code = byId('code'), manual = byId('manual'), status = byId('status');
+  let message = '';
+  lang.value = (navigator.language || 'ko').toLowerCase().startsWith('ko') ? 'ko' : 'en';
+  function render() {
+    const words = strings[lang.value];
+    document.documentElement.lang = lang.value;
+    document.title = words.brand + ' · ' + words.title;
+    for (const id of ['brand','title','intro','label','copy']) byId(id).textContent = words[id];
+    status.textContent = words[message] || '';
+  }
+  function reset() {
+    message = '';
+    manual.hidden = true;
+    manual.value = '';
+    code.removeAttribute('aria-invalid');
+    render();
+  }
+  code.addEventListener('input', reset);
+  lang.addEventListener('change', render);
+  byId('pair').addEventListener('submit', async event => {
+    event.preventDefault();
+    reset();
+    const short = code.value.trim().toUpperCase();
+    if (!/^[A-HJKMNP-Z2-9]{4}$/.test(short) || !/[2-9]/.test(short) || !/[A-Z]/.test(short)) {
+      code.setAttribute('aria-invalid','true');
+      message = 'invalid';
+      render();
+      code.focus();
+      return;
+    }
+    const compatible = 'STAP' + short;
+    try {
+      await navigator.clipboard.writeText(compatible);
+      message = 'done';
+    } catch {
+      manual.value = compatible;
+      manual.hidden = false;
+      manual.focus();
+      manual.select();
+      message = 'manual';
+    }
+    render();
+  });
+  render();
+</script>
+</body>
+</html>
