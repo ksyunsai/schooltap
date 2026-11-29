@@ -42,6 +42,7 @@
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="./ride-stamps.js?rev=1"></script>
+  <script src="./guardian-reader.js?rev=1"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
@@ -828,6 +829,10 @@
     function App() {
       const params = useMemo(() => new URLSearchParams(window.location.search), []);
 
+      const guardianPilot = params.get('guardianPilot') === '1' &&
+        /^(READER|ADMIN)$/.test(params.get('role') || '') &&
+        /^ST-PILOT-[0-9A-F]{12}$/.test(params.get('schoolId') || '');
+
       // Device Role: PARENT | READER | ADMIN
       const [deviceRole, setDeviceRole] = useState(() => {
         const r = (params.get('role') || params.get('mode') || '').toUpperCase();
@@ -839,7 +844,7 @@
       const schoolId = useMemo(() => {
         const s = (params.get('schoolId') || '').trim().toUpperCase();
         if (s) {
-          localStorage.setItem('schooltap_school_id', s);
+          if (!guardianPilot) localStorage.setItem('schooltap_school_id', s);
           return s;
         }
         return localStorage.getItem('schooltap_school_id') || DEFAULT_SCHOOL_ID;
@@ -923,6 +928,7 @@
 
       // Supabase cloud connection info
       const [sbUrl, setSbUrl] = useState(() => {
+        if (guardianPilot) return DEFAULT_SUPABASE_URL;
         const previousProject = localStorage.getItem('schooltap_sb_url') || DEFAULT_SUPABASE_URL;
         const legacyKey = localStorage.getItem('schooltap_vapid_pub');
         if (legacyKey !== null) {
@@ -937,6 +943,10 @@
       });
       const [sbKey, setSbKey] = useState(() => {
         const k = params.get('sbKey');
+        if (guardianPilot) {
+          const savedProject = localStorage.getItem('schooltap_sb_url') || DEFAULT_SUPABASE_URL;
+          return k || (savedProject === DEFAULT_SUPABASE_URL ? localStorage.getItem('schooltap_sb_key') : '') || '';
+        }
         if (k) localStorage.setItem('schooltap_sb_key', k);
         return k || localStorage.getItem('schooltap_sb_key') || '';
       });
@@ -956,6 +966,7 @@
 
       // Student roster (seeds with INITIAL_STUDENTS if empty so offline/GitHub demo works out of the box)
       const [students, setStudents] = useState(() => {
+        if (guardianPilot) return [];
         try {
           const saved = localStorage.getItem('schooltap_students_v9');
           if (saved) {
@@ -1178,10 +1189,11 @@
       const [capturingUidForEdit, setCapturingUidForEdit] = useState(false);
 
       useEffect(() => {
+        if (guardianPilot) return;
         try {
           localStorage.setItem('schooltap_students_v9', JSON.stringify(students));
         } catch (e) {}
-      }, [students]);
+      }, [students, guardianPilot]);
 
       const togglePauseToday = async () => {
         const todayStr = getTodayKstDateStr();
@@ -1459,6 +1471,11 @@
               .insert(payload);
             if (!error) {
               notifySavedStamp(logObj);
+              if (guardianPilot && deviceRole === 'READER') {
+                void window.SchoolTapGuardianReader?.saved(payload, sbUrl);
+                setLastTxDebug(isEn ? 'Ride saved' : '승하차 기록 저장됨');
+                return;
+              }
               setLastTxDebug(isEn ? 'Ride saved · requesting push…' : '승하차 기록 저장 · 푸시 요청 중');
               const { data, error: pushError } = await client.functions.invoke('send-schooltap-push', { body: { record: payload } });
               if (pushError || data?.error || data?.ok === false || data?.success === false) {
@@ -1475,7 +1492,7 @@
             setLastTxDebug(`🔴 Net Err: ${err.message}`);
           }
         },
-        [schoolId, isEn]
+        [schoolId, isEn, deviceRole, sbUrl, guardianPilot]
       );
 
       const publishBusLocationToDb = useCallback(
@@ -1897,7 +1914,7 @@
               }
 
               setCloudStatus('CONNECTED');
-              if (Array.isArray(stuRows) && stuRows.length > 0) {
+              if (Array.isArray(stuRows) && (stuRows.length > 0 || guardianPilot)) {
                 setStudents(stuRows.map(mapStudentFromDb));
               } else if (Array.isArray(stuRows) && stuRows.length === 0) {
                 const seedRows = INITIAL_STUDENTS.map((s) => mapStudentToDb(s, schoolId));
@@ -3452,6 +3469,9 @@
             </div>
           )}
 
+          {guardianPilot && deviceRole === 'READER' && window.SchoolTapGuardianReader && (
+            <window.SchoolTapGuardianReader.Settings school={schoolId} vehicle={currentBusObj.id} url={sbUrl} isEn={isEn} />
+          )}
           <div className="py-2 flex flex-col items-center text-center">
             <button
               type="button"
