@@ -4,7 +4,7 @@
   const route = project + '/functions/v1/guardian-reader-tap';
   const exchange = project + '/functions/v1/pilot-short-code';
   const legacy = /^stv1_[0-9a-f]{64}$/;
-  const alphabet = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
+  const codeCharacters = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]+$/;
   const transient = new Map();
   const changed = 'schooltap:vehicle-push-status';
   let session = null;
@@ -46,8 +46,10 @@
   }
   function normalizedShort(input) {
     const compact = input.replace(/[\s-]/g, '').toUpperCase();
-    if (!alphabet.test(compact)) return null;
-    return compact.slice(0, 4) + '-' + compact.slice(4);
+    if (!codeCharacters.test(compact)) return null;
+    if (compact.length === 4) return compact;
+    if (compact.length === 8) return compact.slice(0, 4) + '-' + compact.slice(4);
+    return null;
   }
   function responseError(response) {
     if (response.status === 429) return 'limited';
@@ -142,10 +144,10 @@
     }, [school, vehicle, url]);
     if (!officialReader(url)) return null;
     const labels = isEn
-      ? { title: 'Guardian app notifications', setup: 'Vehicle code', hint: 'XXXX-XXXX', reconnect: 'Retry saved connection', limited: 'Too many attempts. Please try again later.', offline: 'Unable to reach the server. Check your connection and retry.', connect: 'Connect vehicle',
+      ? { title: 'Guardian app notifications', setup: 'Vehicle code', hint: 'e.g. A6K9', reconnect: 'Retry saved connection', limited: 'Too many attempts. Please try again later.', offline: 'Unable to reach the server. Check your connection and retry.', connect: 'Connect vehicle',
           disconnect: 'Disconnect', checking: 'Checking code…', ready: 'Vehicle connected.', pending: 'Vehicle connected · Firebase sending setup pending.', invalid: 'Check the route and vehicle code. If the short code expired, issue a new one in Operations.',
           failed: 'The native push request failed.', accepted: 'Native push request accepted.' }
-      : { title: '보호자 전용 앱 알림', setup: '차량 인증코드', hint: 'XXXX-XXXX', reconnect: '저장된 차량 연결 재시도', limited: '입력 시도가 많아요. 잠시 후 다시 시도하세요.', offline: '서버에 연결하지 못했어요. 인터넷 연결 후 다시 시도하세요.', connect: '차량 연결',
+      : { title: '보호자 전용 앱 알림', setup: '차량 인증코드', hint: '예: A6K9', reconnect: '저장된 차량 연결 재시도', limited: '입력 시도가 많아요. 잠시 후 다시 시도하세요.', offline: '서버에 연결하지 못했어요. 인터넷 연결 후 다시 시도하세요.', connect: '차량 연결',
           disconnect: '연결 해제', checking: '코드 확인 중…', ready: '차량이 연결되었습니다.', pending: '차량 연결됨 · Firebase 발송 설정 대기', invalid: '차량 인증코드와 노선을 확인하세요. 코드가 만료됐으면 운영 앱에서 새로 발급하세요.',
           failed: '전용 앱 알림 요청에 실패했습니다.', accepted: '전용 앱 알림 요청을 접수했습니다.' };
     const connect = async (e) => {
