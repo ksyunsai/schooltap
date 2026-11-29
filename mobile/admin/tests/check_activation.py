@@ -12,7 +12,10 @@ SCREEN_FILE = '/data/local/tmp/schooltap-admin-screen.xml'
 
 
 def adb(*args):
-    return subprocess.check_output(['adb', *args], text=True, timeout=35)
+    result = subprocess.run(['adb', *args], text=True, capture_output=True, timeout=35)
+    if result.returncode:
+        raise RuntimeError(f'adb {args}: {result.stdout} {result.stderr}')
+    return result.stdout
 
 
 def find_control(predicate):
@@ -36,13 +39,13 @@ def tap(node):
 def main():
     assert adb('shell', 'getprop', 'ro.kernel.qemu').strip() == '1', 'Expected CI emulator'
     apk, = Path('mobile/admin').rglob('outputs/apk/debug/*.apk')
-    adb('install', str(apk))
+    installed = adb('install', str(apk))
+    assert 'Success' in installed, installed
     adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
     adb('shell', 'svc', 'wifi', 'disable')
     adb('shell', 'wm', 'dismiss-keyguard')
     def launch():
-        result = adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
-                     '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE)
+        result = adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
         assert 'Status: ok' in result, result
 
     launch()
