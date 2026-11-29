@@ -42,6 +42,7 @@
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="./ride-stamps.js?rev=1"></script>
+  <script src="./guardian-reader.js?rev=1"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
@@ -1459,6 +1460,7 @@
               .insert(payload);
             if (!error) {
               notifySavedStamp(logObj);
+              if (deviceRole === 'READER') void window.SchoolTapGuardianReader?.saved(payload, sbUrl);
               setLastTxDebug(isEn ? 'Ride saved · requesting push…' : '승하차 기록 저장 · 푸시 요청 중');
               const { data, error: pushError } = await client.functions.invoke('send-schooltap-push', { body: { record: payload } });
               if (pushError || data?.error || data?.ok === false || data?.success === false) {
@@ -1475,7 +1477,7 @@
             setLastTxDebug(`🔴 Net Err: ${err.message}`);
           }
         },
-        [schoolId, isEn]
+        [schoolId, isEn, deviceRole, sbUrl]
       );
 
       const publishBusLocationToDb = useCallback(
@@ -3452,6 +3454,9 @@
             </div>
           )}
 
+          {deviceRole === 'READER' && window.SchoolTapGuardianReader && (
+            <window.SchoolTapGuardianReader.Settings school={schoolId} vehicle={currentBusObj.id} url={sbUrl} isEn={isEn} />
+          )}
           <div className="py-2 flex flex-col items-center text-center">
             <button
               type="button"
