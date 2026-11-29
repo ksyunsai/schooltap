@@ -1,0 +1,18 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'kr.schooltap.admin'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'kr.schooltap.admin'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0-pilot'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

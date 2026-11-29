@@ -1,0 +1,371 @@
+package kr.schooltap.admin;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.nfc.NfcAdapter;
+import android.nfc.Tag;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PersistableBundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int INK = Color.rgb(27, 44, 41);
+    private static final int SUBTLE = Color.rgb(57, 80, 73);
+    private static final int GREEN = Color.rgb(22, 77, 69);
+    private static final int PAPER = Color.rgb(247, 249, 245);
+    // The web client uses this public publishable key. The admin bearer is used only by AdminApi.
+    private static final String PILOT_SCHOOL = "ST-PILOT-D9BA56A6E736";
+    private static final String PUBLIC_KEY = "sb_publishable_a1wskWpsTK2RVbpfAQe5JQ_poImJpDw";
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private DeviceAccess access;
+    private String credential;
+    private JSONObject status;
+    private boolean busy;
+    private boolean scanning;
+    private NfcAdapter adapter;
+    private AlertDialog scanner;
+    private LinearLayout panel;
+    private TextView feedback;
+    private EditText input;
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setStatusBarColor(GREEN);
+        getWindow().setNavigationBarColor(GREEN);
+        access = new DeviceAccess(this);
+        credential = access.read();
+        adapter = NfcAdapter.getDefaultAdapter(this);
+        render(null);
+        if (credential != null) request(credential, "status", null);
+    }
+
+    @Override protected void onPause() {
+        stopScan();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+    private GradientDrawable background(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    private TextView text(LinearLayout container, String value, int size, boolean bold, int top) {
+        TextView label = new TextView(this);
+        label.setText(value);
+        label.setTextSize(size);
+        label.setTextColor(bold ? INK : SUBTLE);
+        if (bold) label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
+        container.addView(label, params);
+        return label;
+    }
+
+    private Button button(int label, boolean primary, Runnable click) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setTextSize(16);
+        btn.setAllCaps(false);
+        btn.setMinHeight(dp(50));
+        btn.setTextColor(primary ? Color.WHITE : GREEN);
+        btn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary ? GREEN : Color.rgb(228, 238, 231)));
+        btn.setEnabled(!busy);
+        btn.setOnClickListener(v -> click.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(5);
+        panel.addView(btn, p);
+        return btn;
+    }
+
+    private void render(String message) {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(PAPER);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels, dp(580));
+        frame.addView(scroll, new FrameLayout.LayoutParams(width, -1, Gravity.CENTER_HORIZONTAL));
+        if (Build.VERSION.SDK_INT >= 35) {
+            frame.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(24), dp(22), dp(28));
+        panel.setFocusableInTouchMode(true);
+        scroll.addView(panel);
+        setContentView(frame);
+        text(panel, getString(R.string.app_name), 28, true, 0);
+        feedback = null;
+        input = null;
+        if (credential == null) {
+            text(panel, getString(R.string.start), 20, true, 26);
+            text(panel, getString(R.string.enter_help), 16, false, 7);
+            input = new EditText(this);
+            input.setSingleLine(true);
+            input.setHint(R.string.hint);
+            input.setSaveEnabled(false);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            if (Build.VERSION.SDK_INT >= 26) input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            input.setMinHeight(dp(52));
+            panel.addView(input);
+            button(R.string.activate, true, () -> {
+                String candidate = input.getText().toString().trim();
+                if (!candidate.matches("sta1_[0-9a-f]{64}")) {
+                    input.requestFocus();
+                    input.setError(getString(R.string.invalid));
+                    return;
+                }
+                request(candidate, "status", null);
+            });
+        } else if (status != null) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(18), dp(15), dp(18), dp(17));
+            card.setBackground(background(Color.WHITE, 16));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.topMargin = dp(19);
+            panel.addView(card, p);
+            text(card, getString(R.string.pilot), 14, false, 0);
+            text(card, status.optString("student_name"), 23, true, 3);
+            text(card, getString(R.string.phone, status.optInt("linked_devices")), 16, false, 6);
+            text(card, getString(status.optBoolean("has_tag") ? R.string.tag_yes : R.string.tag_no), 16, false, 3);
+            text(card, getString(R.string.route, status.optString("route_id")), 16, false, 3);
+            text(card, getString(status.optBoolean("sender_configured") ? R.string.sender_yes : R.string.sender_no), 16, false, 3);
+            text(panel, getString(R.string.section), 19, true, 20);
+            button(R.string.guardian, true, () -> request(credential, "issue_guardian", null));
+            button(R.string.vehicle, false, () -> request(credential, "issue_vehicle", null));
+            if (!status.optBoolean("has_tag")) button(R.string.tag, false, this::startScan);
+            button(R.string.web, false, () -> openWeb("ADMIN"));
+            button(R.string.reader, false, () -> openWeb("READER"));
+        }
+        if (credential != null) {
+            button(R.string.retry, false, () -> request(credential, "status", null));
+            button(R.string.unlink, false, () -> new AlertDialog.Builder(this)
+                    .setMessage(R.string.unlink_text).setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.disconnect, (d, w) -> forget(null)).show());
+        }
+        feedback = text(panel, message == null ? "" : message, 15, false, 8);
+        feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    }
+
+    private void lockControls(boolean locked, android.view.ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View v = group.getChildAt(i);
+            if (v instanceof Button || v instanceof EditText) v.setEnabled(!locked);
+            if (v instanceof android.view.ViewGroup) lockControls(locked, (android.view.ViewGroup)v);
+        }
+    }
+
+    private void forget(String message) {
+        access.clear();
+        credential = null;
+        status = null;
+        render(message);
+    }
+
+    private void request(String key, String action, String uid) {
+        if (busy || key == null) return;
+        busy = true;
+        lockControls(true, panel);
+        feedback.setText("status".equals(action) ? R.string.checking : R.string.waiting);
+        worker.execute(() -> {
+            try {
+                AdminApi.Result result = AdminApi.post(key, action, uid);
+                runOnUiThread(() -> finish(key, action, result));
+            } catch (Exception e) {
+                runOnUiThread(() -> finish(key, action, null));
+            }
+        });
+    }
+
+    private void finish(String key, String action, AdminApi.Result result) {
+        if (isFinishing() || isDestroyed()) return;
+        busy = false;
+        lockControls(false, panel);
+        if (result == null) {
+            feedback.setText(R.string.network);
+            return;
+        }
+        if (result.status == 401 || result.status == 403) {
+            forget(getString(R.string.permission_error));
+            return;
+        }
+        if (result.data == null) {
+            feedback.setText(result.status == 429 ? R.string.limited :
+                    result.status == 409 ? R.string.conflict : R.string.failed);
+            return;
+        }
+        try {
+            if ("status".equals(action)) {
+                JSONObject data = result.data;
+                data.getString("student_name");
+                data.getInt("linked_devices");
+                data.getBoolean("has_tag");
+                data.getString("route_id");
+                data.getBoolean("sender_configured");
+                if (credential == null) {
+                    try { access.save(key); } catch (Exception e) {
+                        forget(getString(R.string.storage));
+                        return;
+                    }
+                }
+                credential = key;
+                status = data;
+                render(getString(R.string.connected));
+            } else if ("bind_tag".equals(action)) {
+                if (!result.data.getBoolean("ok")) throw new JSONException("Tag registration not confirmed");
+                if (status != null) status.put("has_tag", true);
+                render(getString(R.string.tag_done));
+            } else {
+                boolean guardian = "issue_guardian".equals(action);
+                String code = result.data.getString("code");
+                if (!code.matches(guardian ? "[A-Za-z0-9_-]{43}" : "stv1_[0-9a-f]{64}")) throw new JSONException("Invalid code");
+                String expires = result.data.getString("expires_at");
+                feedback.setText("");
+                showCode(guardian, code, expires);
+            }
+        } catch (JSONException e) {
+            feedback.setText(R.string.failed);
+        }
+    }
+
+    private String dateLabel(String value) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                Date date = Date.from(java.time.OffsetDateTime.parse(value).toInstant());
+                return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(date);
+            } catch (RuntimeException ignored) { }
+        }
+        return value;
+    }
+
+    private void showCode(boolean guardian, String code, String expires) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), 0, dp(24), dp(8));
+        text(content, getString(guardian ? R.string.guardian_help : R.string.vehicle_help), 16, false, 12);
+        TextView value = text(content, code, 16, false, 10);
+        value.setTypeface(Typeface.MONOSPACE);
+        value.setTextIsSelectable(true);
+        text(content, getString(R.string.until, dateLabel(expires)), 14, false, 8);
+        new AlertDialog.Builder(this).setTitle(guardian ? R.string.guardian_result : R.string.vehicle_result)
+                .setView(content).setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.copy, (d, w) -> {
+                    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                    if (clipboard == null) { Toast.makeText(this, R.string.copy_unavailable, Toast.LENGTH_LONG).show(); return; }
+                    ClipData clip = ClipData.newPlainText(getString(guardian ? R.string.guardian_result : R.string.vehicle_result), code);
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        PersistableBundle extras = new PersistableBundle();
+                        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+                        clip.getDescription().setExtras(extras);
+                    }
+                    clipboard.setPrimaryClip(clip);
+                    if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
+                }).show();
+    }
+
+    private void openWeb(String role) {
+        Uri.Builder link = Uri.parse("https://ksyunsai.github.io/schooltap/").buildUpon()
+                .appendQueryParameter("role", role)
+                .appendQueryParameter("guardianPilot", "1").appendQueryParameter("schoolId", PILOT_SCHOOL)
+                .appendQueryParameter("lang", "ko".equals(Locale.getDefault().getLanguage()) ? "ko" : "en")
+                .appendQueryParameter("sbUrl", "https://vhwdxgpnubmieytjuaaw.supabase.co")
+                .appendQueryParameter("sbKey", PUBLIC_KEY);
+        if ("ADMIN".equals(role)) link.appendQueryParameter("tab", "OFFICE");
+        try { startActivity(new Intent(Intent.ACTION_VIEW, link.build())); }
+        catch (ActivityNotFoundException e) { Toast.makeText(this, R.string.unavailable, Toast.LENGTH_LONG).show(); }
+    }
+
+    private void startScan() {
+        if (adapter == null) { feedback.setText(R.string.nfc_need); return; }
+        if (!adapter.isEnabled()) {
+            new AlertDialog.Builder(this).setMessage(R.string.nfc_off).setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.nfc_settings, (d, w) -> {
+                        try { startActivity(new Intent(Settings.ACTION_NFC_SETTINGS)); }
+                        catch (ActivityNotFoundException e) { feedback.setText(R.string.nfc_off); }
+                    }).show();
+            return;
+        }
+        scanning = true;
+        scanner = new AlertDialog.Builder(this).setMessage(R.string.scan)
+                .setNegativeButton(R.string.cancel, null).create();
+        scanner.setOnDismissListener(d -> stopScan());
+        scanner.show();
+        try {
+            adapter.enableReaderMode(this, tag -> runOnUiThread(() -> scanned(tag)),
+                    NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B |
+                    NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V |
+                    NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null);
+        } catch (RuntimeException e) {
+            stopScan();
+            feedback.setText(R.string.nfc_off);
+        }
+    }
+
+    private void stopScan() {
+        if (!scanning) return;
+        scanning = false;
+        try { adapter.disableReaderMode(this); } catch (RuntimeException ignored) { }
+        if (scanner != null && scanner.isShowing()) scanner.dismiss();
+        scanner = null;
+    }
+
+    private void scanned(Tag tag) {
+        if (!scanning || isFinishing() || isDestroyed()) return;
+        stopScan();
+        byte[] bytes = tag.getId();
+        if (bytes == null || (bytes.length != 4 && bytes.length != 7 && bytes.length != 10)) {
+            feedback.setText(R.string.unsupported);
+            return;
+        }
+        StringBuilder id = new StringBuilder();
+        for (byte b : bytes) id.append(String.format(Locale.ROOT, "%02X", b & 0xff));
+        String uid = id.toString();
+        if (status == null) return;
+        new AlertDialog.Builder(this).setMessage(getString(R.string.tag_confirm, uid, status.optString("student_name")))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.assign, (d, w) -> request(credential, "bind_tag", uid)).show();
+    }
+}

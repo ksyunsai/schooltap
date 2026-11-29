@@ -1,0 +1,73 @@
+"""Check the admin app's first launch on the disposable Android CI emulator."""
+
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+
+PACKAGE = 'kr.schooltap.admin'
+SCREEN_FILE = '/data/local/tmp/schooltap-admin-screen.xml'
+
+
+def adb(*args):
+    return subprocess.check_output(['adb', *args], text=True, timeout=35)
+
+
+def find_control(predicate):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        adb('shell', 'uiautomator', 'dump', SCREEN_FILE)
+        root = ET.fromstring(adb('exec-out', 'cat', SCREEN_FILE))
+        for node in root.iter('node'):
+            if node.get('package') == PACKAGE and predicate(node):
+                return node
+        time.sleep(0.4)
+    raise AssertionError('Expected control was not visible in the admin app')
+
+
+def tap(node):
+    left, top, right, bottom = map(int, re.findall(r'-?\d+', node.attrib['bounds']))
+    assert left < right and top < bottom, 'Control is off-screen'
+    adb('shell', 'input', 'tap', str((left + right) // 2), str((top + bottom) // 2))
+
+
+def main():
+    assert adb('shell', 'getprop', 'ro.kernel.qemu').strip() == '1', 'Expected CI emulator'
+    apk, = Path('mobile/admin').rglob('outputs/apk/debug/*.apk')
+    adb('install', str(apk))
+    adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
+    adb('shell', 'svc', 'wifi', 'disable')
+    adb('shell', 'wm', 'dismiss-keyguard')
+    def launch():
+        result = adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                     '-c', 'android.intent.category.LAUNCHER', '-p', PACKAGE)
+        assert 'Status: ok' in result, result
+
+    launch()
+
+    def is_input(node):
+        return node.get('class') == 'android.widget.EditText' and node.get('enabled') == 'true'
+
+    def is_action(node):
+        return (node.get('class') == 'android.widget.Button'
+                and node.get('text', '').casefold() in {'connect', '관리자 연결'}
+                and node.get('enabled') == 'true')
+
+    find_control(lambda n: n.get('text') in {'Connect as an administrator', '관리자로 연결'})
+    tap(find_control(is_input))
+    adb('shell', 'input', 'text', 'invalid')
+    tap(find_control(is_action))
+    find_control(is_input)
+    # EditText.setError uses an OS-managed popup. Verify the activity stays usable and
+    # no administrative session survives a fresh launch instead of matching popup text.
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    launch()
+    find_control(is_action)
+    find_control(is_input)
+    print('Admin package launched and a malformed code did not activate the app.')
+
+
+if __name__ == '__main__':
+    main()
