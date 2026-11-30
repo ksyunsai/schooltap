@@ -4,6 +4,14 @@
     <string name="start">Connect as an administrator</string>
     <string name="enter_help">Enter the four-character code from your admin invitation. Drivers can go straight to vehicle mode.</string>
     <string name="hint">Admin code (e.g. A6K9)</string>
+    <string name="hq_help">Enter the four-character director code from SchoolTap headquarters.</string>
+    <string name="hq_invalid">Enter the four letters and numbers from the director invitation.</string>
+    <string name="hq_denied">This code cannot be used. Ask SchoolTap headquarters for a new director code.</string>
+    <string name="hq_inactive">Director access for this phone is no longer active. Ask SchoolTap headquarters for a new code.</string>
+    <string name="hq_director">Director: %1$s</string>
+    <string name="pilot_start">Connect to the test academy</string>
+    <string name="to_pilot">Use the test academy</string>
+    <string name="to_hq">Use an academy director code</string>
     <string name="activate">Connect</string>
     <string name="invalid">Check your four-character admin code. If you have an older code, enter it in full.</string>
     <string name="checking">Checking the academy connection…</string>

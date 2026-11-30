@@ -22,10 +22,14 @@ final class AdminApi {
         }
     }
 
-    static Result activate(String code, String deviceSecret) throws Exception {
+    static Result activate(String code, String deviceSecret, boolean headquarters) throws Exception {
         JSONObject body = new JSONObject().put("action", "activate_admin").put("code", code)
                 .put("deviceSecret", deviceSecret);
-        return call("pilot-short-code", null, body);
+        return call(headquarters ? "hq-owner" : "pilot-short-code", null, body);
+    }
+
+    static Result directorStatus(String credential) throws Exception {
+        return call("hq-owner", credential, new JSONObject().put("action", "director_status"));
     }
 
     static Result post(String credential, String action, String uid) throws Exception {

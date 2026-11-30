@@ -39,6 +39,8 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final String SHORT_CODE = "(?:[A-HJKMNP-Z2-9]{4}|[A-HJKMNP-Z2-9]{8})";
+    private static final String DIRECTOR_KEY = "sth1_[0-9a-f]{64}";
+    private static final String DIRECTOR_CODE = "(?=.*[A-Z])(?=.*[2-9])[A-HJKMNP-Z2-9]{4}";
     private static final String ADMIN_KEY = "sta1_[0-9a-f]{64}";
     private static final int INK = Color.rgb(27, 44, 41);
     private static final int SUBTLE = Color.rgb(57, 80, 73);
@@ -51,6 +53,7 @@ public final class MainActivity extends Activity {
     private DeviceAccess access;
     private String credential;
     private JSONObject status;
+    private boolean pilotSignIn;
     private boolean busy;
     private boolean scanning;
     private NfcAdapter adapter;
@@ -75,9 +78,29 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(GREEN);
         access = new DeviceAccess(this);
         credential = access.read();
+        pilotSignIn = saved != null && saved.getBoolean("pilotSignIn");
         adapter = NfcAdapter.getDefaultAdapter(this);
         render(null);
-        if (credential != null) request(credential, "status", null);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("pilotSignIn", pilotSignIn);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (credential != null && !busy) refreshStatus();
+    }
+
+    private void refreshStatus() {
+        if (credential.matches(DIRECTOR_KEY)) {
+            status = null;
+            render(null);
+            request(credential, "director_status", null);
+        } else {
+            request(credential, "status", null);
+        }
     }
 
     @Override protected void onPause() {
@@ -151,8 +174,8 @@ public final class MainActivity extends Activity {
         feedback = null;
         input = null;
         if (credential == null) {
-            text(panel, getString(R.string.start), 20, true, 26);
-            text(panel, getString(R.string.enter_help), 16, false, 7);
+            text(panel, getString(pilotSignIn ? R.string.pilot_start : R.string.start), 20, true, 26);
+            text(panel, getString(pilotSignIn ? R.string.enter_help : R.string.hq_help), 16, false, 7);
             input = new EditText(this);
             input.setSingleLine(true);
             input.setHint(R.string.hint);
@@ -165,16 +188,25 @@ public final class MainActivity extends Activity {
             button(R.string.activate, true, () -> {
                 String candidate = input.getText().toString().trim();
                 String compact = compactCode(candidate);
-                if (candidate.matches(ADMIN_KEY)) {
+                if (!pilotSignIn && compact.matches(DIRECTOR_CODE)) {
+                    request(compact, "activate_hq", null);
+                } else if (pilotSignIn && candidate.matches(ADMIN_KEY)) {
                     request(candidate, "status", null);
-                } else if (compact.matches(SHORT_CODE)) {
+                } else if (pilotSignIn && compact.matches(SHORT_CODE)) {
                     request(groupedCode(compact), "activate_admin", null);
                 } else {
                     input.requestFocus();
-                    input.setError(getString(R.string.invalid));
+                    input.setError(getString(pilotSignIn ? R.string.invalid : R.string.hq_invalid));
                 }
             });
-            button(R.string.reader, false, () -> openWeb("READER"));
+            if (pilotSignIn) button(R.string.reader, false, () -> openWeb("READER"));
+            button(pilotSignIn ? R.string.to_hq : R.string.to_pilot, false, () -> {
+                pilotSignIn = !pilotSignIn;
+                render(null);
+            });
+        } else if (status != null && credential.matches(DIRECTOR_KEY)) {
+            text(panel, status.optString("school_name"), 23, true, 20);
+            text(panel, getString(R.string.hq_director, status.optString("label")), 17, false, 8);
         } else if (status != null) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -197,7 +229,7 @@ public final class MainActivity extends Activity {
             button(R.string.reader, false, () -> openWeb("READER"));
         }
         if (credential != null) {
-            button(R.string.retry, false, () -> request(credential, "status", null));
+            button(R.string.retry, false, this::refreshStatus);
             button(R.string.unlink, false, () -> new AlertDialog.Builder(this)
                     .setMessage(R.string.unlink_text).setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.disconnect, (d, w) -> forget(null)).show());
@@ -225,11 +257,22 @@ public final class MainActivity extends Activity {
         if (busy || key == null) return;
         busy = true;
         lockControls(true, panel);
-        feedback.setText("status".equals(action) ? R.string.checking : R.string.waiting);
+        feedback.setText(("status".equals(action) || "director_status".equals(action))
+                ? R.string.checking : R.string.waiting);
         worker.execute(() -> {
             try {
-                AdminApi.Result result = "activate_admin".equals(action)
-                        ? AdminApi.activate(key, access.installationSecret()) : AdminApi.post(key, action, uid);
+                AdminApi.Result result;
+                switch (action) {
+                    case "activate_admin":
+                    case "activate_hq":
+                        result = AdminApi.activate(key, access.installationSecret(), "activate_hq".equals(action));
+                        break;
+                    case "director_status":
+                        result = AdminApi.directorStatus(key);
+                        break;
+                    default:
+                        result = AdminApi.post(key, action, uid);
+                }
                 runOnUiThread(() -> finish(key, action, result));
             } catch (Exception e) {
                 runOnUiThread(() -> finish(key, action, null));
@@ -246,8 +289,14 @@ public final class MainActivity extends Activity {
             return;
         }
         if (result.status == 401 || result.status == 403) {
-            if (credential != null) forget(getString(R.string.permission_error));
-            else feedback.setText(R.string.permission_error);
+            if ("director_status".equals(action)) {
+                pilotSignIn = false;
+                forget(getString(R.string.hq_inactive));
+            } else if (credential != null) {
+                forget(getString(R.string.permission_error));
+            } else {
+                feedback.setText("activate_hq".equals(action) ? R.string.hq_denied : R.string.permission_error);
+            }
             return;
         }
         if (result.data == null) {
@@ -256,16 +305,24 @@ public final class MainActivity extends Activity {
             return;
         }
         try {
-            if ("activate_admin".equals(action)) {
+            if ("activate_admin".equals(action) || "activate_hq".equals(action)) {
                 String exchanged = result.data.getString("credential");
-                if (!exchanged.matches(ADMIN_KEY)) throw new JSONException("Invalid admin credential");
+                boolean headquarters = "activate_hq".equals(action);
+                if (!exchanged.matches(headquarters ? DIRECTOR_KEY : ADMIN_KEY))
+                    throw new JSONException("Invalid admin credential");
                 try { access.save(exchanged); } catch (Exception e) {
                     feedback.setText(R.string.storage);
                     return;
                 }
                 credential = exchanged;
                 render(null);
-                request(exchanged, "status", null);
+                refreshStatus();
+            } else if ("director_status".equals(action)) {
+                result.data.getString("school_id");
+                result.data.getString("school_name");
+                result.data.getString("label");
+                status = result.data;
+                render(getString(R.string.connected));
             } else if ("status".equals(action)) {
                 JSONObject data = result.data;
                 data.getString("student_name");

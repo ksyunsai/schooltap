@@ -4,6 +4,14 @@
     <string name="start">관리자로 연결</string>
     <string name="enter_help">영문과 숫자로 된 관리자 코드 4자리를 입력하세요. 기사님은 아래 차량 모드를 열어 주세요.</string>
     <string name="hint">관리자 코드 (예: A6K9)</string>
+    <string name="hq_help">스쿨탭 본사에서 받은 원장님 코드 4자리를 입력하세요.</string>
+    <string name="hq_invalid">원장님 초대장에 있는 영문·숫자 4자리를 입력해 주세요.</string>
+    <string name="hq_denied">사용할 수 없는 코드예요. 스쿨탭 본사에 새 원장님 코드를 요청해 주세요.</string>
+    <string name="hq_inactive">이 휴대폰의 원장님 권한이 해제됐어요. 스쿨탭 본사에 새 코드를 요청해 주세요.</string>
+    <string name="hq_director">원장님 · %1$s</string>
+    <string name="pilot_start">테스트 학원에 연결</string>
+    <string name="to_pilot">테스트 학원 이용</string>
+    <string name="to_hq">원장님 코드로 연결</string>
     <string name="activate">관리자 연결</string>
     <string name="invalid">관리자 코드 4자리를 확인해 주세요. 이전에 받은 코드는 원래 길이 그대로 입력하세요.</string>
     <string name="checking">학원 연결을 확인하는 중…</string>

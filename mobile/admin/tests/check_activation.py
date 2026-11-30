@@ -59,8 +59,11 @@ def main():
                 and node.get('enabled') == 'true')
 
     find_control(lambda n: n.get('text') in {'Connect as an administrator', '관리자로 연결'})
-    find_control(lambda n: n.get('class') == 'android.widget.Button'
-                 and n.get('text', '').casefold() in {'vehicle mode (web)', '차량 모드 열기 (웹)'})
+    def legacy_button(node):
+        return (node.get('class') == 'android.widget.Button' and
+                node.get('text', '').casefold() in {'use the test academy', '테스트 학원 이용'})
+
+    find_control(legacy_button)
     tap(find_control(is_input))
     adb('shell', 'input', 'text', 'invalid')
     tap(find_control(is_action))
@@ -72,6 +75,9 @@ def main():
     find_control(is_action)
     find_control(is_input)
     for example in ('a6k9', 'ABCD-EFGH'):
+        if len(example) > 4:
+            tap(find_control(legacy_button))
+            find_control(lambda n: n.get('text', '').casefold() in {'vehicle mode (web)', '차량 모드 열기 (웹)'})
         tap(find_control(is_input))
         adb('shell', 'input', 'text', example)
         tap(find_control(is_action))
