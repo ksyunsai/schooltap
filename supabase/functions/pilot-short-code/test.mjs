@@ -46,6 +46,18 @@ mock.set(hash('ABCD2345'),{kind:'vehicle'})
 assert.equal((await request({action:'activate_vehicle',code:'abcd-2345',deviceSecret:devices[0]}))[0],200)
 for(const c of ['234','1234','ABCD3','A@32','CCCC','2222']) assert.equal((await request({action:'activate_vehicle',code:c,deviceSecret:devices[0]}))[0],400)
 assert.equal((await request({action:'issue_guardian'}))[0],403)
+const school='ST-HQ-00000000-0000-4000-8000-000000000001'
+const verifiedReader={credential:'stv1_'+'b'.repeat(64),school_id:school,vehicle_id:'BUS-01',school_name:'테스트 학원'}
+const vehicleRequest={action:'activate_vehicle', code:'A6K9',deviceSecret:devices[0]}
+globalThis.fetch=async (url,init)=>{
+  assert.equal(JSON.parse(init.body).p_hash,hash('STAPA6K9'))
+  return Response.json({ok:true,...verifiedReader})
+}
+assert.deepEqual(await request(vehicleRequest),[200,verifiedReader])
+for(const invalid of [{credential:null},{school_id:'ST-PILOT-1'},{vehicle_id:''},{school_name:''}]){
+  globalThis.fetch=async()=>Response.json({ok:true,...verifiedReader,...invalid})
+  assert.equal((await request(vehicleRequest))[0],503)
+}
 for (const retry of [23, 600, undefined, -1]) {
   globalThis.fetch = async () => Response.json({error:'rate_limited', retry_after_seconds:retry})
   const response = await handle(new Request('https://mock.local/edge',{method:'POST',

@@ -179,7 +179,14 @@ export async function handle(req: Request) {
     if (result.error) return fail(result.error,result.retry_after_seconds);
     if (result.ok !== true) return fail("unavailable");
     if (kind === "admin") return reply(200, {credential:await unwrapAdmin(key, canonical, result.admin_wrap)});
-    if (credential) return reply(200, {credential});
+    if (credential) {
+      if (result.school_id === undefined) return reply(200, {credential});
+      if (typeof result.credential !== "string" || !/^stv1_[0-9a-f]{64}$/.test(result.credential) ||
+          typeof result.school_id !== "string" || !/^ST-HQ-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(result.school_id) ||
+          typeof result.vehicle_id !== "string" || result.vehicle_id.length < 1 || result.vehicle_id.length > 100 ||
+          typeof result.school_name !== "string" || result.school_name.length < 1 || result.school_name.length > 120) return fail("unavailable");
+      return reply(200, {credential:result.credential,school_id:result.school_id,vehicle_id:result.vehicle_id,school_name:result.school_name});
+    }
     if (typeof result.binding_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(result.binding_id)) return fail("unavailable");
     return reply(200, {ok:true,binding_id:result.binding_id});
   } catch { return fail("unavailable"); }
