@@ -282,6 +282,9 @@ final class GuardianLink {
             connection.setDoOutput(true);
             connection.setUseCaches(false);
             connection.setRequestProperty("Content-Type", "application/json");
+            if ("dashboard".equals(payload.optString("action"))) {
+                connection.setRequestProperty("X-SchoolTap-GPS", "1");
+            }
             byte[] data = payload.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(data.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(data); }

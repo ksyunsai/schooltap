@@ -94,6 +94,11 @@ export async function handle(req: Request) {
       response(binding.error === "denied" ? 403 : 400, { error: "Stop unavailable" });
     if (dashboard) {
       if (!Array.isArray(binding.children)) return response(503, { error: "Service unavailable" });
+      // Older apps cache the entire response, including fields they cannot display.
+      // The version header is separate from device authentication and needs no server state.
+      if (req.headers.get("X-SchoolTap-GPS") !== "1") {
+        for (const child of binding.children) delete child.gps;
+      }
       return response(200, { ok: true, children: binding.children });
     }
     if (typeof binding !== "string" || !uuid.test(binding)) return response(503, { error: "Service unavailable" });
