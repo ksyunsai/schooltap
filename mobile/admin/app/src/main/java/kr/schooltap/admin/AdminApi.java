@@ -15,10 +15,12 @@ final class AdminApi {
     static final class Result {
         final int status;
         final JSONObject data;
+        final int retryAfterSeconds;
 
-        Result(int status, JSONObject data) {
+        Result(int status, JSONObject data, int retryAfterSeconds) {
             this.status = status;
             this.data = data;
+            this.retryAfterSeconds = retryAfterSeconds;
         }
     }
 
@@ -56,19 +58,41 @@ final class AdminApi {
             connection.setFixedLengthStreamingMode(encoded.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(encoded); }
             int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) return new Result(status, null);
-            try (InputStream in = connection.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] chunk = new byte[1024];
-                int count;
-                while ((count = in.read(chunk)) != -1) {
-                    if (out.size() + count > 8192) throw new IOException("Response exceeds size limit");
-                    out.write(chunk, 0, count);
-                }
-                return new Result(status, new JSONObject(out.toString("UTF-8")));
-            }
+            if (status == 429) return new Result(status, null, retryAfter(connection));
+            if (status < 200 || status >= 300) return new Result(status, null, 0);
+            return new Result(status, readObject(connection.getInputStream()), 0);
         } finally {
             connection.disconnect();
+        }
+    }
+
+    private static int retryAfter(HttpsURLConnection connection) {
+        long seconds = connection.getHeaderFieldInt("Retry-After", 0);
+        if (seconds <= 0) {
+            long retryDate = connection.getHeaderFieldDate("Retry-After", 0);
+            long base = connection.getHeaderFieldDate("Date", System.currentTimeMillis());
+            if (retryDate > base) seconds = (retryDate - base + 999) / 1000;
+        }
+        try {
+            JSONObject error = readObject(connection.getErrorStream());
+            if (error != null) seconds = Math.max(seconds, error.optLong("retry_after_seconds", 0));
+        } catch (Exception ignored) {
+            // Proxies can return HTML for a 429. Keep the status and any retry header.
+        }
+        return seconds > 0 && seconds <= Integer.MAX_VALUE ? (int) seconds : 0;
+    }
+
+    private static JSONObject readObject(InputStream stream) throws Exception {
+        if (stream == null) return null;
+        try (InputStream in = stream) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] chunk = new byte[1024];
+            int count;
+            while ((count = in.read(chunk)) != -1) {
+                if (out.size() + count > 8192) throw new IOException("Response exceeds size limit");
+                out.write(chunk, 0, count);
+            }
+            return new JSONObject(out.toString("UTF-8"));
         }
     }
 }

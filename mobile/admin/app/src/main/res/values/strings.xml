@@ -6,7 +6,11 @@
     <string name="hint">Admin code (e.g. A6K9)</string>
     <string name="hq_help">Enter the four-character director code from SchoolTap headquarters.</string>
     <string name="hq_invalid">Enter the four letters and numbers from the director invitation.</string>
-    <string name="hq_denied">This code cannot be used. Ask SchoolTap headquarters for a new director code.</string>
+    <string name="hq_denied">Check your code. You can submit a correction immediately. If it expired, request a new code from headquarters.</string>
+    <string name="pilot_code_denied">The test academy code is incorrect or expired. Check for a typo. For a code from headquarters, select “Use an academy director code”.</string>
+    <string name="retry_seconds">Connect again in %1$d s</string>
+    <string name="server_wait">Connection attempts are temporarily limited. You can retry when the countdown ends.</string>
+    <string name="retry_now">You can check your code and connect again now.</string>
     <string name="hq_inactive">Director access for this phone is no longer active. Ask SchoolTap headquarters for a new code.</string>
     <string name="hq_director">Director: %1$s</string>
     <string name="pilot_start">Connect to the test academy</string>

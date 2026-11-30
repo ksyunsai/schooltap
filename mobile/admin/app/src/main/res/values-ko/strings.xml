@@ -6,7 +6,11 @@
     <string name="hint">관리자 코드 (예: A6K9)</string>
     <string name="hq_help">스쿨탭 본사에서 받은 원장님 코드 4자리를 입력하세요.</string>
     <string name="hq_invalid">원장님 초대장에 있는 영문·숫자 4자리를 입력해 주세요.</string>
-    <string name="hq_denied">사용할 수 없는 코드예요. 스쿨탭 본사에 새 원장님 코드를 요청해 주세요.</string>
+    <string name="hq_denied">코드를 확인해 주세요. 오타를 고치면 바로 연결할 수 있어요. 만료된 코드는 본사에서 다시 발급받으세요.</string>
+    <string name="pilot_code_denied">테스트 학원 코드가 틀렸거나 만료됐어요. 오타를 고쳐 다시 입력하세요. 본사 관리페이지에서 받았다면 ‘원장님 코드로 연결’을 누르세요.</string>
+    <string name="retry_seconds">%1$d초 후 다시 연결</string>
+    <string name="server_wait">잠시 연결 요청이 제한됐어요. 남은 시간이 지나면 다시 연결할 수 있어요.</string>
+    <string name="retry_now">이제 코드를 확인하고 다시 연결할 수 있어요.</string>
     <string name="hq_inactive">이 휴대폰의 원장님 권한이 해제됐어요. 스쿨탭 본사에 새 코드를 요청해 주세요.</string>
     <string name="hq_director">원장님 · %1$s</string>
     <string name="pilot_start">테스트 학원에 연결</string>

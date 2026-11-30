@@ -15,9 +15,14 @@ import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -61,6 +66,12 @@ public final class MainActivity extends Activity {
     private LinearLayout panel;
     private TextView feedback;
     private EditText input;
+    private Button connect;
+    private final ActivationRetry retries = new ActivationRetry();
+    private final Handler retryHandler = new Handler(Looper.getMainLooper());
+    private final Runnable retryTick = this::updateConnect;
+    private boolean resumed;
+    private boolean showingServerWait;
 
     private static String compactCode(String input) {
         return input.trim().replaceAll("[-\\s]", "").toUpperCase(Locale.ROOT);
@@ -79,6 +90,7 @@ public final class MainActivity extends Activity {
         access = new DeviceAccess(this);
         credential = access.read();
         pilotSignIn = saved != null && saved.getBoolean("pilotSignIn");
+        if (saved != null) retries.restore(saved.getLongArray("retryUntil"));
         adapter = NfcAdapter.getDefaultAdapter(this);
         render(null);
     }
@@ -86,10 +98,13 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putBoolean("pilotSignIn", pilotSignIn);
+        out.putLongArray("retryUntil", retries.deadlines());
     }
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        updateConnect();
         if (credential != null && !busy) refreshStatus();
     }
 
@@ -104,11 +119,14 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        retryHandler.removeCallbacks(retryTick);
         stopScan();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        retryHandler.removeCallbacks(retryTick);
         worker.shutdownNow();
         super.onDestroy();
     }
@@ -173,6 +191,9 @@ public final class MainActivity extends Activity {
         text(panel, getString(R.string.app_name), 28, true, 0);
         feedback = null;
         input = null;
+        connect = null;
+        showingServerWait = false;
+        retryHandler.removeCallbacks(retryTick);
         if (credential == null) {
             text(panel, getString(pilotSignIn ? R.string.pilot_start : R.string.start), 20, true, 26);
             text(panel, getString(pilotSignIn ? R.string.enter_help : R.string.hq_help), 16, false, 7);
@@ -185,9 +206,12 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             input.setMinHeight(dp(52));
             panel.addView(input);
-            button(R.string.activate, true, () -> {
+            connect = button(R.string.activate, true, () -> {
                 String candidate = input.getText().toString().trim();
                 String compact = compactCode(candidate);
+                long now = SystemClock.elapsedRealtime();
+                if (busy || retries.serverWait(pilotSignIn, now) > 0 ||
+                        retries.duplicateWait(pilotSignIn, compact, now) > 0) return;
                 if (!pilotSignIn && compact.matches(DIRECTOR_CODE)) {
                     request(compact, "activate_hq", null);
                 } else if (pilotSignIn && candidate.matches(ADMIN_KEY)) {
@@ -198,6 +222,14 @@ public final class MainActivity extends Activity {
                     input.requestFocus();
                     input.setError(getString(pilotSignIn ? R.string.invalid : R.string.hq_invalid));
                 }
+            });
+            input.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (feedback != null && !busy && !showingServerWait) feedback.setText("");
+                    updateConnect();
+                }
+                public void afterTextChanged(Editable s) { }
             });
             if (pilotSignIn) button(R.string.reader, false, () -> openWeb("READER"));
             button(pilotSignIn ? R.string.to_hq : R.string.to_pilot, false, () -> {
@@ -236,6 +268,27 @@ public final class MainActivity extends Activity {
         }
         feedback = text(panel, message == null ? "" : message, 15, false, 8);
         feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        updateConnect();
+    }
+
+    private void updateConnect() {
+        retryHandler.removeCallbacks(retryTick);
+        if (connect == null || input == null) return;
+        long now = SystemClock.elapsedRealtime();
+        long serverWait = retries.serverWait(pilotSignIn, now);
+        long duplicateWait = retries.duplicateWait(pilotSignIn, compactCode(input.getText().toString()), now);
+        connect.setEnabled(!busy && serverWait == 0 && duplicateWait == 0);
+        if (serverWait > 0) {
+            connect.setText(getString(R.string.retry_seconds, (serverWait + 999) / 1000));
+            if (!showingServerWait && feedback != null) feedback.setText(R.string.server_wait);
+            showingServerWait = true;
+        } else {
+            connect.setText(R.string.activate);
+            if (showingServerWait && feedback != null) feedback.setText(R.string.retry_now);
+            showingServerWait = false;
+        }
+        long delay = serverWait > 0 ? (serverWait - 1) % 1000 + 1 : duplicateWait;
+        if (resumed && delay > 0) retryHandler.postDelayed(retryTick, delay);
     }
 
     private void lockControls(boolean locked, android.view.ViewGroup group) {
@@ -288,6 +341,21 @@ public final class MainActivity extends Activity {
             feedback.setText(R.string.network);
             return;
         }
+        boolean activating = "activate_admin".equals(action) || "activate_hq".equals(action);
+        if (activating && result.status == 429) {
+            long now = SystemClock.elapsedRealtime();
+            if (result.retryAfterSeconds > 0) retries.limit(pilotSignIn, result.retryAfterSeconds, now);
+            else retries.reject(pilotSignIn, compactCode(key), now);
+            feedback.setText(R.string.limited);
+            updateConnect();
+            return;
+        }
+        if (activating && (result.status == 400 || result.status == 401 || result.status == 403)) {
+            retries.reject(pilotSignIn, compactCode(key), SystemClock.elapsedRealtime());
+            feedback.setText(pilotSignIn ? R.string.pilot_code_denied : R.string.hq_denied);
+            updateConnect();
+            return;
+        }
         if (result.status == 401 || result.status == 403) {
             if ("director_status".equals(action)) {
                 pilotSignIn = false;
@@ -295,7 +363,7 @@ public final class MainActivity extends Activity {
             } else if (credential != null) {
                 forget(getString(R.string.permission_error));
             } else {
-                feedback.setText("activate_hq".equals(action) ? R.string.hq_denied : R.string.permission_error);
+                feedback.setText(R.string.permission_error);
             }
             return;
         }
