@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://vhwdxgpnubmieytjuaaw.supabase.co; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>스쿨탭 본사 관리</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="top"><div class="top-inner">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">S</span><strong>스쿨탭</strong><span class="brand-section">본사 관리</span></div>
+    <button type="button" id="logout" class="quiet" hidden>로그아웃</button>
+  </div></header>
+  <main>
+    <noscript><p class="panel">로그인을 위해 브라우저에서 자바스크립트를 켜 주세요.</p></noscript>
+    <section id="login" class="login panel" aria-labelledby="login-title">
+      <h1 id="login-title">본사 운영자 로그인</h1>
+      <p class="intro" id="login-help">등록된 운영자 계정으로 학원과 원장님 연결 권한을 관리하세요.</p>
+      <form id="login-form">
+        <label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="username" required>
+        <label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary full" id="login-submit" type="submit">로그인</button>
+      </form>
+      <button type="button" id="switch-login" class="quiet full">대표 계정 처음 연결</button>
+      <button type="button" id="existing-email" class="quiet full" hidden>기존 계정으로 인증 메일 받기</button>
+      <form id="verify-form" hidden>
+        <label for="email-proof">메일에 표시된 인증번호 또는 확인 링크</label>
+        <input id="email-proof" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="2048">
+        <button class="primary full" type="submit">이메일 확인</button>
+        <button id="send-email-again" class="quiet full" type="button">새 인증 메일 받기</button>
+      </form>
+      <p id="login-message" class="notice" role="status" hidden></p>
+    </section>
+    <section id="workspace" hidden aria-labelledby="main-title">
+      <div class="heading"><h1 id="main-title" tabindex="-1">학원 관리</h1><button type="button" id="refresh" class="secondary">새로고침</button></div>
+      <p id="workspace-message" class="notice" role="status" hidden></p>
+      <div class="columns">
+        <section class="panel schools" aria-labelledby="schools-title">
+          <div class="section-head"><h2 id="schools-title">등록 학원</h2><button id="show-school" class="quiet" type="button">+ 학원 등록</button></div>
+          <ul id="school-list" class="school-list"></ul>
+          <p id="schools-empty" class="empty" hidden>등록한 학원이 없습니다. 학원을 등록하면 원장님 코드를 발급할 수 있습니다.</p>
+        </section>
+        <section class="panel detail" aria-labelledby="school-title">
+          <h2 id="school-title">학원 선택</h2>
+          <p id="select-help" class="empty">관리할 학원을 선택해 주세요.</p>
+          <div id="school-detail" hidden>
+            <form id="issue-form" class="issue-form">
+              <label for="director-label">원장님 이름 또는 식별명</label>
+              <div class="inline"><input id="director-label" maxlength="40" required placeholder="예: 김 원장" autocomplete="off"><button type="submit" class="primary">4자리 코드 발급</button></div>
+            </form>
+            <div class="records-title"><h3>발급 및 연결 내역</h3></div>
+            <ul id="directors" class="director-list"></ul>
+            <p id="directors-empty" class="empty" hidden>이 학원에서 발급한 원장님 코드가 없습니다.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+  <dialog id="school-dialog" aria-labelledby="add-title">
+    <h2 id="add-title">학원 등록</h2>
+    <form id="school-form"><label for="school-name">학원 이름</label><input id="school-name" maxlength="60" required autocomplete="off">
+      <p id="school-error" class="notice" role="status" hidden></p>
+      <div class="dialog-actions"><button id="close-school" type="button" class="secondary">취소</button><button type="submit" class="primary">등록</button></div>
+    </form>
+  </dialog>
+  <dialog id="code-dialog" aria-labelledby="code-title">
+    <h2 id="code-title">원장님 연결코드</h2><p id="code-owner" class="intro"></p>
+    <output id="issued-code" aria-label="발급한 4자리 코드"></output>
+    <p id="code-expiry"></p><p class="muted">확인된 원장님에게 개별 전달해 주세요. 창을 닫으면 코드는 다시 표시되지 않습니다.</p>
+    <div class="dialog-actions"><button id="close-code" type="button" class="secondary">닫기</button><button id="copy-code" type="button" class="primary">코드 복사</button></div>
+    <p id="copy-status" role="status" class="muted"></p>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2><p class="intro" id="confirm-body"></p>
+    <div class="dialog-actions"><button type="button" class="secondary" id="back-confirm" autofocus>돌아가기</button><button type="button" class="danger" id="accept-confirm"></button></div>
+  </dialog>
+</body>
+</html>

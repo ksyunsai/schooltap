@@ -1,0 +1,15 @@
+body:has(.pilot-terminal) { margin: 0; background: #f5f4ef; }
+.pilot-terminal { max-width: 30rem; margin: 0 auto; padding: 2rem 1.25rem;
+  font: 1rem/1.55 system-ui, sans-serif; color: #17242c; text-align: left; }
+.pilot-terminal h1 { font-size: 1.8rem; margin: .1rem 0 1.4rem; font-weight: 750; line-height: 1.2; }
+.pilot-terminal section { background: white; border: 1px solid #e2e2d9; border-radius: 1.25rem; padding: 1.5rem; }
+.pilot-terminal label { font-weight: 650; display: block; margin-bottom: .35rem; }
+.pilot-terminal input, .pilot-terminal select, .pilot-terminal button { box-sizing: border-box; width: 100%; border: 1px solid #92968f;
+  border-radius: .55rem; font: inherit; background: white; color: #17242c; padding: .65rem .85rem; }
+.pilot-terminal button { cursor: pointer; margin-top: .7rem; font-weight: 650; }
+.pilot-terminal button:disabled { opacity: .55; cursor: default; }
+.pilot-terminal button.primary { background: #ffbd35; border-color: #ffbd35; }
+.pilot-terminal [hidden] { display: none !important; }
+.pilot-terminal .pilot-brand { color: #53622c; font-weight: 750; margin: 0 0 .2rem; }
+.pilot-terminal .pilot-note { font-size: .9rem; color: #505c62; margin: .8rem 0; }
+.pilot-terminal output { display: block; min-height: 1.6rem; margin-top: .85rem; }
