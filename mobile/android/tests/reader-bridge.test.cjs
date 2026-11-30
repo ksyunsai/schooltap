@@ -88,3 +88,22 @@ test('native adapter errors, replaced scans, and an aborted scan cannot synthesi
   page.document.hidden = true;
   await assert.rejects(scanner.scan(), { name: 'InvalidStateError' });
 });
+
+test('only a bound foreground reader speaks and native acks never double as scans', async () => {
+  const page = openPage();
+  assert.equal(page.window.SchoolTapVoice, undefined);
+  const port = page.connect();
+  const first = page.window.SchoolTapVoice.speak('테스트 어린이, 승차했어요.', 'ko-KR');
+  const second = page.window.SchoolTapVoice.speak('Emma is on board.', 'en-US');
+  assert.deepEqual(port.sent, ['speak:1:ko-KR:테스트 어린이, 승차했어요.', 'speak:2:en-US:Emma is on board.']);
+  port.send('voice:1:done');
+  await first;
+  port.send('voice:2:NotSupportedError');
+  await assert.rejects(second, {name:'NotSupportedError'});
+  const third = page.window.SchoolTapVoice.speak('확인.', 'ko-KR');
+  page.window.SchoolTapVoice.cancel();
+  await assert.rejects(third, {name:'AbortError'});
+  page.document.hidden = true;
+  await assert.rejects(page.window.SchoolTapVoice.speak('Offscreen', 'en-US'), {name:'InvalidStateError'});
+  assert.equal(port.sent.at(-1), 'cancelVoice');
+});

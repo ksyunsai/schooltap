@@ -19,6 +19,7 @@ final class VehicleNfc {
     private final Activity activity;
     private final NfcAdapter adapter;
     private final String script;
+    private final ReaderVoice voice;
     private WebView web;
     private WebMessagePort port;
     private String scanId;
@@ -27,6 +28,9 @@ final class VehicleNfc {
 
     VehicleNfc(Activity activity) {
         this.activity = activity;
+        voice = new ReaderVoice(activity, (id, outcome) -> {
+            if (trustedPage()) send("voice:" + id + ":" + outcome);
+        });
         adapter = NfcAdapter.getDefaultAdapter(activity);
         StringBuilder source = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
@@ -67,7 +71,17 @@ final class VehicleNfc {
                 @Override public void onMessage(WebMessagePort sender, WebMessage message) {
                     if (document != documentGeneration || documentPort != port || !trustedPage()) return;
                     String cmd = message.getData();
-                    if (cmd == null || !cmd.matches("(scan|stop):[1-9][0-9]{0,9}")) return;
+                    if (cmd == null) return;
+                    if ("cancelVoice".equals(cmd)) { voice.cancel(); return; }
+                    if (cmd.startsWith("speak:")) {
+                        String[] parts = cmd.split(":", 4);
+                        if (parts.length == 4 && parts[1].matches("[1-9][0-9]{0,9}")) {
+                            if (resumed) voice.speak(parts[1], parts[2], parts[3]);
+                            else send("voice:" + parts[1] + ":AbortError");
+                        }
+                        return;
+                    }
+                    if (!cmd.matches("(scan|stop):[1-9][0-9]{0,9}")) return;
                     String id = cmd.substring(5);
                     if (cmd.startsWith("scan:")) request(id);
                     else if (id.equals(scanId)) { stopPolling(); scanId = null; }
@@ -79,6 +93,7 @@ final class VehicleNfc {
 
     void reset() {
         documentGeneration++;
+        voice.close();
         stopPolling();
         scanId = null;
         if (port != null) { port.close(); port = null; }
@@ -92,6 +107,7 @@ final class VehicleNfc {
 
     void pause() {
         resumed = false;
+        voice.cancel();
         stopPolling();
     }
 

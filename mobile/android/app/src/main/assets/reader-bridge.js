@@ -8,6 +8,36 @@
   if (!isReaderPage()) return false;
 
   let port, session, nextId = 0;
+  const voices = new Map();
+  function settleVoice(id, outcome) {
+    const pending = voices.get(id);
+    if (!pending) return;
+    voices.delete(id);
+    clearTimeout(pending.timer);
+    if (outcome === 'done') pending.resolve();
+    else pending.reject(new DOMException('Voice guidance could not finish', outcome));
+  }
+  const voice = Object.freeze({
+    speak(text, lang) {
+      if (!isReaderPage() || document.hidden || !port)
+        return Promise.reject(new DOMException('Open the reader to speak', 'InvalidStateError'));
+      if (typeof text !== 'string' || !text.trim() || text.length > 160 ||
+          /[\u0000-\u001f\u007f]/.test(text) || !['ko-KR', 'en-US'].includes(lang))
+        return Promise.reject(new DOMException('Unsupported speech request', 'NotSupportedError'));
+      const id = String(++nextId);
+      return new Promise((resolve, reject) => {
+        // Each accepted line has a timeout on the device. Keep this as a lost-port guard.
+        const timer = setTimeout(() => settleVoice(id, 'TimeoutError'), 600000);
+        voices.set(id, {resolve, reject, timer});
+        try { port.postMessage('speak:' + id + ':' + lang + ':' + text); }
+        catch { settleVoice(id, 'AbortError'); }
+      });
+    },
+    cancel() {
+      if (port && isReaderPage()) port.postMessage('cancelVoice');
+      for (const id of voices.keys()) settleVoice(id, 'AbortError');
+    }
+  });
   function finish(current, error) {
     clearTimeout(current.timer);
     if (current.signal) current.signal.removeEventListener('abort', current.abort);
@@ -20,7 +50,10 @@
     finish(current, new DOMException('Scan stopped', 'AbortError'));
   }
   function receive(event) {
-    if (!isReaderPage() || !session || typeof event.data !== 'string') return;
+    if (!isReaderPage() || typeof event.data !== 'string') return;
+    const spoken = /^voice:([1-9]\d{0,9}):(done|OperationError|NotAllowedError|NotSupportedError|AbortError)$/.exec(event.data);
+    if (spoken) { settleVoice(spoken[1], spoken[2]); return; }
+    if (!session) return;
     const match = /^(ready|error|tag):(\d+)(?::(.+))?$/.exec(event.data);
     if (!match || Number(match[2]) !== session.id) return;
     const current = session;
@@ -47,6 +80,7 @@
     port = event.ports[0];
     port.onmessage = receive;
     port.start();
+    Object.defineProperty(window, 'SchoolTapVoice', {configurable: true, value: voice});
     if (session) port.postMessage('scan:' + session.id);
   }
   window.addEventListener('message', connect);
