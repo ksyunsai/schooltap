@@ -46,9 +46,12 @@ jobs:
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/guardian-badging"
           grep -q "^package: name='kr.schooltap.parent'" "$RUNNER_TEMP/guardian-badging"
           grep -q 'android.permission.POST_NOTIFICATIONS' "$RUNNER_TEMP/guardian-badging"
+          version=$(sed -n "s/^package: .*versionName='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/guardian-badging")
+          version=${version%-pilot}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p build/download
           if [[ -f app/google-services.json ]]; then variant=pilot; else variant=preview; fi
-          cp "$apk" "build/download/SchoolTap-Guardian-0.3.0-$variant.apk"
+          cp "$apk" "build/download/SchoolTap-Guardian-$version-$variant.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: SchoolTap-Guardian-Android
