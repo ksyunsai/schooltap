@@ -14,6 +14,8 @@
     '<form><label for="pilot-auth"></label><input id="pilot-auth" type="password" autocomplete="off" required maxlength="75" autocapitalize="characters" spellcheck="false">' +
     '<button class="primary" type="submit"></button></form><div data-controls hidden>' +
     '<label for="pilot-direction"></label><select id="pilot-direction"><option value="PICKUP"></option><option value="DROPOFF"></option></select>' +
+    '<button data-trip-start type="button" class="primary"></button><button data-trip-end type="button" hidden></button>' +
+    '<p data-trip-status role="status"></p><p data-trip-last class="pilot-note" hidden></p><button data-trip-retry type="button" hidden></button>' +
     '<button data-start class="primary"></button><button data-voice type="button"></button><p data-voice-status role="status" hidden></p><button data-retry hidden></button><button data-leave></button></div>' +
     '<p class="pilot-note"></p><output aria-live="polite"></output></section>';
   root.replaceChildren(terminal);
@@ -138,11 +140,21 @@
         headers:{'Content-Type':'application/json', ...(onReceipt ? {Accept:'application/x-ndjson'} : {}), ...(credential ? {Authorization:'Bearer '+credential} : {})},
         body:JSON.stringify(payload),
       });
-      if (!r.ok) { const error = new Error('request'); error.status = r.status; throw error; }
+      if (!r.ok) {
+        const error = new Error('request');
+        error.status = r.status;
+        if (name === 'vehicle-gps') error.reason = (await r.json().catch(() => ({})))?.status;
+        throw error;
+      }
       if (onReceipt && r.body && (r.headers.get('Content-Type') || '').startsWith('application/x-ndjson'))
         return await readReceipts(r,onReceipt);
       return await r.json();
     } finally { clearTimeout(timer); }
+  }
+  const gps = window.SchoolTapVehicleGps?.({el,t,post,store,read});
+  if (!gps) {
+    el('[data-trip-start]').hidden = true;
+    el('[data-trip-status]').textContent = t('GPS 화면을 불러오지 못했어요. 새로고침해 주세요.', 'GPS could not load. Refresh the reader.');
   }
   function update() {
     el('form').hidden = Boolean(credentials);
@@ -151,6 +163,7 @@
     el('[data-retry]').hidden = !retryable();
   }
   function disconnect() {
+    gps?.disconnect();
     session++;
     if (poll) poll.abort();
     credentials = null; poll = null; lastScan = null; attempts.clear(); clearVoice();
@@ -185,7 +198,8 @@
       const label = result.school_name || t('테스트 학원', 'Pilot school');
       const vehicle = result.vehicle_id === 'BUS-01' ? t('1호차', 'Bus 1') : result.vehicle_id;
       el('h1').textContent = label + ' · ' + vehicle;
-      credentials=token; store('credential',token); el('input').value='';
+      if (read('credential') !== token) store('trip',null);
+      credentials=token; gps?.connect(token); store('credential',token); el('input').value='';
       display(result.sender_configured === false ? t('연결됨 · 푸시 설정을 확인하세요.', 'Connected · check push settings.') : t('차량이 연결되었습니다.', 'Vehicle connected.'));
     } catch (err) {
       if (seq !== session) return;

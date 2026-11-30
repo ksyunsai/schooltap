@@ -27,9 +27,13 @@
       voice.async = false;
       voice.src = './pilot-reader/voice-messages.js?v=1';
       document.head.append(voice);
+      const gps = document.createElement('script');
+      gps.async = false;
+      gps.src = './pilot-reader/gps.js?v=1';
+      document.head.append(gps);
       const terminal = document.createElement('script');
       terminal.async = false;
-      terminal.src = './pilot-reader/app.js?v=3';
+      terminal.src = './pilot-reader/app.js?v=4';
       terminal.onerror = () => {
         document.getElementById('root').textContent = lang === 'en'
           ? 'Could not load the reader. Refresh when connected.'
