@@ -9,17 +9,23 @@ const utf8 = new TextEncoder();
 const cors = {
   "Access-Control-Allow-Origin": allowedOrigin, "Vary": "Origin",
   "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type",
-  "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+  "Access-Control-Expose-Headers": "Retry-After", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
 };
 
 function reply(status: number, body: unknown) {
   return Response.json(body, { status, headers: cors });
 }
 
-function fail(error: string) {
+function fail(error: string, retryAfter?: unknown) {
   switch (error) {
     case "denied": return reply(403, {error});
-    case "rate_limited": return reply(429, {error});
+    case "rate_limited": {
+      if (typeof retryAfter !== "number" || !Number.isInteger(retryAfter) || retryAfter < 1 || retryAfter > 600)
+        return reply(429, {error});
+      return Response.json({error, retry_after_seconds:retryAfter},{
+        status:429, headers:{...cors,"Retry-After":String(retryAfter)},
+      });
+    }
     case "conflict": return reply(409, {error});
     case "invalid": return reply(400, {error});
     default: return reply(503, {error:"unavailable"});
@@ -170,7 +176,7 @@ export async function handle(req: Request) {
       p_credential_hash:credential ? await digest(credential) : null,
       p_token:b.token ?? null,p_lang:b.lang ?? null,p_client_hash:await mac("schooltap-short-client/v1/" + addressBucket(req)),
     });
-    if (result.error) return fail(result.error);
+    if (result.error) return fail(result.error,result.retry_after_seconds);
     if (result.ok !== true) return fail("unavailable");
     if (kind === "admin") return reply(200, {credential:await unwrapAdmin(key, canonical, result.admin_wrap)});
     if (credential) return reply(200, {credential});

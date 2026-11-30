@@ -46,4 +46,13 @@ mock.set(hash('ABCD2345'),{kind:'vehicle'})
 assert.equal((await request({action:'activate_vehicle',code:'abcd-2345',deviceSecret:devices[0]}))[0],200)
 for(const c of ['234','1234','ABCD3','A@32','CCCC','2222']) assert.equal((await request({action:'activate_vehicle',code:c,deviceSecret:devices[0]}))[0],400)
 assert.equal((await request({action:'issue_guardian'}))[0],403)
+for (const retry of [23, 600, undefined, -1]) {
+  globalThis.fetch = async () => Response.json({error:'rate_limited', retry_after_seconds:retry})
+  const response = await handle(new Request('https://mock.local/edge',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'activate_vehicle',code:'A6K9',deviceSecret:devices[0]})}))
+  assert.equal(response.status,429)
+  const bounded = retry === 23 || retry === 600
+  assert.equal(response.headers.get('Retry-After'),bounded ? String(retry) : null)
+  assert.equal((await response.json()).retry_after_seconds,bounded ? retry : undefined)
+}
 console.log('Mock transport passed all three roles, four/legacy normalization, collision retry and same-device binding.')
