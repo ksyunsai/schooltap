@@ -63,7 +63,7 @@ export function createGuardianFcm(rawAccount: string, http: typeof fetch = fetch
       token: target.token,
       android: { priority: 'HIGH', ttl: Math.max(0, Math.floor(ttl)) + 's', restricted_package_name: 'kr.schooltap.parent' },
       data: { v: '1', event, event_id: eventId, lang: target.lang, binding_id: target.binding_id,
-        ...(event === 'APPROACHING_10M' && childRef && /^[0-9a-f]{64}$/.test(childRef) ? { child_ref: childRef } : {}) }
+        ...(childRef && /^[0-9a-f]{64}$/.test(childRef) ? { child_ref: childRef } : {}) }
     } });
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await getAccess();
