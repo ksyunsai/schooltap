@@ -40,8 +40,19 @@ final class GuardianHome {
 
     static void cache(Context ctx, String binding, JSONObject data) {
         if (!binding.isEmpty() && binding.equals(GuardianLink.bindingId(ctx)) && valid(data)) {
-            prefs(ctx).edit().clear().putString("binding", binding).putString("profile", data.toString())
-                    .putLong("received", System.currentTimeMillis()).apply();
+            try {
+                JSONObject offline = new JSONObject(data.toString());
+                JSONArray children = offline.getJSONArray("children");
+                for (int i = 0; i < children.length(); i++) {
+                    JSONObject gps = children.getJSONObject(i).optJSONObject("gps");
+                    if (gps != null) {
+                        gps.remove("bus");
+                        gps.remove("distance_m");
+                    }
+                }
+                prefs(ctx).edit().clear().putString("binding", binding).putString("profile", offline.toString())
+                        .putLong("received", System.currentTimeMillis()).apply();
+            } catch (JSONException invalid) { /* Retain the last usable snapshot. */ }
         }
     }
 

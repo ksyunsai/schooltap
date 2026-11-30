@@ -41,7 +41,8 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
     private String loadingBinding = "";
     private String selectedChild = "";
     private boolean homeUnavailable;
-    private boolean confirmedDashboard;
+    // Vehicle coordinates remain in memory only while the parent home is visible.
+    private JSONObject liveDashboard;
     private GuardianHome home;
     private GuardianWebView web;
     private boolean webUnavailable;
@@ -103,7 +104,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
     @Override protected void onStart() {
         super.onStart();
         started = true;
-        confirmedDashboard = false;
+        liveDashboard = null;
         RideHistory.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         GuardianLink.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         boolean linked = GuardianLink.isLinked(this);
@@ -115,6 +116,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
 
     @Override protected void onStop() {
         started = false;
+        liveDashboard = null;
         stopLocation.cancel();
         RideHistory.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
         GuardianLink.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
@@ -135,7 +137,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             displayedBinding = binding;
             loadingBinding = "";
             homeUnavailable = false;
-            confirmedDashboard=false;
+            liveDashboard=null;
         }
         showingHome = !binding.isEmpty() && !managing;
         invitation = null;
@@ -221,7 +223,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             loadingBinding = "";
             if (!binding.equals(GuardianLink.bindingId(this))) return;
             homeUnavailable = data == null;
-            confirmedDashboard = data != null;
+            liveDashboard = started && showingHome ? data : null;
             if (data != null) GuardianHome.cache(this, binding, data);
             if (started && showingHome) show();
         });
@@ -241,17 +243,18 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             setContentView(frame);
             web.open();
         }
-        JSONObject dashboard = GuardianHome.cached(this,binding);
+        JSONObject dashboard = liveDashboard == null ? GuardianHome.cached(this,binding) : liveDashboard;
         renderedChildren = dashboard == null ? new JSONArray() : dashboard.optJSONArray("children");
         if (childIndex(selectedChild) < 0)
             selectedChild = renderedChildren.length() == 0 ? "" : renderedChildren.optJSONObject(0).optString("id");
         if (binding.equals(approachBinding) && renderedChildren.length() > 0) {
+            boolean matched = approachChildRef.isEmpty();
             for (int i=0; i<renderedChildren.length(); i++) {
                 String id = renderedChildren.optJSONObject(i).optString("id");
-                if (childRef(binding,id).equals(approachChildRef)) { selectedChild=id; break; }
+                if (childRef(binding,id).equals(approachChildRef)) { selectedChild=id; matched=true; break; }
             }
-            approachBinding=""; approachChildRef="";
-            busNavigation++;
+            if (matched) busNavigation++;
+            if (matched || liveDashboard!=null) { approachBinding=""; approachChildRef=""; }
         }
         renderedAlerts = RideHistory.recent(this);
         JSONArray alerts = new JSONArray();
@@ -261,7 +264,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
                 alerts.put(new JSONObject().put("title",RideAlerts.localized(this,entry.language).getString(copy[0]))
                         .put("received",entry.received));
             }
-            String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable || !confirmedDashboard ? "offline" : "ready");
+            String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable || liveDashboard==null ? "offline" : "ready");
             web.render(new JSONObject().put("language",RideAlerts.appLanguage(this)).put("phase",phase)
                     .put("busNavigation",busNavigation).put("children",renderedChildren).put("selectedChildId",selectedChild).put("alerts",alerts)
                     .put("tasks",GuardianTasks.list(this,binding,selectedChild))

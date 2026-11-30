@@ -303,7 +303,7 @@
       [t('정류장 통과 시각','Passed stop'),when(gps.passed_at)]
     ]));
     const actions=node('div','stop-actions');
-    actions.append(button('button dark',t('정류장 설정','Set stop'),editStop));
+    actions.append(byId(button('button dark',t('정류장 설정','Set stop'),editStop),'edit-stop'));
     if(bus||stop){
       if(!liveMap){
         actions.append(button('button soft',t('도로 지도 열기','Open street map'),()=>{

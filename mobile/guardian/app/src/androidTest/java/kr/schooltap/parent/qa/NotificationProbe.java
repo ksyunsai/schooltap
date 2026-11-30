@@ -119,6 +119,9 @@ public final class NotificationProbe extends Instrumentation {
         JSONObject child = new JSONObject().put("id", "STU-demo-fixture").put("name", "Ari Probe")
                 .put("school_name", "Juniper Academy").put("stop", "Juniper Gate").put("vehicle_id", "BUS-01")
                 .put("status", "ON_BOARD").put("stamps", 2).put("rides", new JSONArray().put(ride));
+        child.put("gps",new JSONObject().put("state","PASSED").put("active",false)
+                .put("passed_at",received).put("stop",new JSONObject().put("lat",37.5).put("lon",127.1)
+                        .put("label","Juniper Gate").put("source","guardian")));
         JSONObject sibling = new JSONObject().put("id", "STU-second-fixture").put("name", "Jo Probe")
                 .put("school_name", "Juniper Academy").put("stop", "River Gate").put("vehicle_name", "Bus 2")
                 .put("vehicle_id", "BUS-02").put("status", "NO_RECORD").put("stamps", 0).put("rides", new JSONArray());
@@ -145,6 +148,12 @@ public final class NotificationProbe extends Instrumentation {
             clickWeb(reopened, "dialog[open] .button");
             clickWeb(reopened, "[data-tab=bus]");
             awaitWeb(reopened, "document.querySelector('.bus-card')?.textContent.includes('Juniper Gate')", "assigned bus and stop");
+            awaitWeb(reopened, "document.querySelector('.bus-card')?.textContent.includes('37.50000, 127.10000')"
+                    + " && !document.querySelector('.street-map')", "personalized stop without external map requests");
+            clickWeb(reopened, "#edit-stop");
+            awaitWeb(reopened,"document.querySelector('.stop-editor[open] input')?.value === 'Juniper Gate'",
+                    "edit saved stop");
+            evaluate(reopened, "window.SchoolTapHome.back()");
             clickWeb(reopened, "[data-tab=tasks]");
             awaitWeb(reopened, "document.querySelector('#task-text')", "child checklist");
             evaluate(reopened, "document.querySelector('#task-text').value='Bring a uniform'");
