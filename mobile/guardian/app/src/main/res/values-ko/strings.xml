@@ -23,7 +23,7 @@
     <string name="event_check_title">하차 여부를 확인해 주세요</string>
     <string name="event_check_body">승차한 지 한 시간이 지났는데 하차 태그 기록이 없어요.</string>
     <string name="public_notification">새 스쿨탭 알림이 도착했어요.</string>
-    <string name="back_to_alerts">승하차 알림 화면으로</string>
+    <string name="back_to_alerts">학부모 홈으로</string>
     <string name="detail_title">알림 내용</string>
     <string name="link_title">학원 연결</string>
     <string name="link_help">학원에서 받은 영문·숫자 4자리를 입력하세요. 이전에 받은 초대코드도 사용할 수 있어요.</string>
@@ -43,4 +43,21 @@
     <string name="history_row">%1$s · %2$s %3$s 수신</string>
     <string name="manage_connection">알림 및 학원 연결 설정</string>
     <string name="back_home">학부모 홈으로</string>
+    <string name="home_on_board">버스에 타고 있어요</string>
+    <string name="home_alighted">하차를 확인했어요</string>
+    <string name="home_no_rides">첫 승차를 기다리고 있어요</string>
+    <string name="home_vehicle">배정 차량 · %1$s</string>
+    <string name="home_stop">지정 정류장 · %1$s</string>
+    <string name="home_stamps_count">승하차 스탬프 · 누적 %1$d개</string>
+    <string name="home_stamp_sheet">%1$d번째 스탬프판 · %2$d/20개</string>
+    <string name="home_ride_history">승하차 내역</string>
+    <string name="home_empty_history">차량에서 키링을 처음 찍으면 이곳에 승하차 내역이 표시돼요.</string>
+    <string name="home_board">승차</string>
+    <string name="home_alight">하차</string>
+    <string name="home_unavailable">아이 정보를 불러오지 못했어요. 인터넷 연결 후 새로고침을 눌러 주세요.</string>
+    <string name="home_loading">연결된 아이 정보를 불러오고 있어요…</string>
+    <string name="home_no_children">아직 연결된 아이가 없어요. 연결 설정에서 학부모 초대코드를 입력해 주세요.</string>
+    <string name="home_choose">아이 선택</string>
+    <string name="home_offline">마지막 확인 %1$s · 최신 정보를 불러오지 못했어요.</string>
+    <string name="refresh_home">새로고침</string>
 </resources>

@@ -46,10 +46,13 @@ export async function handle(req: Request) {
   try { body = await parseBody(req); } catch { return response(400, { error: "Invalid request" }); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response(400, { error: "Invalid request" });
   const { action, deviceSecret, pairCode, token, lang } = body;
-  if (!["pair", "refresh", "revoke"].includes(action) ||
+  const dashboard = action === "dashboard";
+  const needsToken = action === "pair" || action === "refresh";
+  if (!["pair", "refresh", "revoke", "dashboard"].includes(action) ||
+      (dashboard && Object.keys(body).some(key => key !== "action" && key !== "deviceSecret")) ||
       typeof deviceSecret !== "string" || !capability.test(deviceSecret) ||
       (action === "pair" && (typeof pairCode !== "string" || !capability.test(pairCode) || pairCode === deviceSecret)) ||
-      (action !== "revoke" && (typeof token !== "string" || !/^[\x21-\x7e]{16,4096}$/.test(token) ||
+      (needsToken && (typeof token !== "string" || !/^[\x21-\x7e]{16,4096}$/.test(token) ||
         (lang !== "en" && lang !== "ko")))) return response(400, { error: "Invalid credentials or settings" });
 
   const base = Deno.env.get("SUPABASE_URL");
@@ -57,7 +60,7 @@ export async function handle(req: Request) {
   if (!base || !service) return response(503, { error: "Service unavailable" });
   try {
     const args: Record<string, string> = { p_secret_hash: await digest(deviceSecret) };
-    if (action !== "revoke") {
+    if (needsToken) {
       args.p_token = token;
       args.p_lang = lang;
     }
@@ -75,6 +78,10 @@ export async function handle(req: Request) {
     if (action === "revoke") return response(200, { ok: true });
     const binding = await result.json();
     if (binding === null) return response(403, { error: "Pairing expired or device unrecognized" });
+    if (dashboard) {
+      if (!Array.isArray(binding.children)) return response(503, { error: "Service unavailable" });
+      return response(200, { ok: true, children: binding.children });
+    }
     if (typeof binding !== "string" || !uuid.test(binding)) return response(503, { error: "Service unavailable" });
     return response(200, { ok: true, binding_id: binding });
   } catch {

@@ -23,7 +23,8 @@ class Screen extends Activity {
         scroll.setBackgroundColor(PAPER);
         column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(Gravity.CENTER_VERTICAL);
+        boolean home = title == R.string.home_title;
+        column.setGravity(home ? Gravity.TOP : Gravity.CENTER_VERTICAL);
         // Handle Android 15+ edge-to-edge and the keyboard on small screens.
         column.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(dp(24) + insets.getSystemWindowInsetLeft(), dp(28) + insets.getSystemWindowInsetTop(),
@@ -35,8 +36,18 @@ class Screen extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.schooltap_launcher);
         logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        column.addView(logo, new LinearLayout.LayoutParams(dp(64), dp(64)));
-        addText(R.string.app_name, 17, true, 20);
+        LinearLayout brand = new LinearLayout(this);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        column.addView(brand, row(0));
+        int logoSize = dp(home ? 36 : 64);
+        brand.addView(logo, new LinearLayout.LayoutParams(logoSize, logoSize));
+        TextView name = new TextView(this);
+        name.setText(R.string.app_name);
+        name.setTextColor(INK);
+        name.setTextSize(17);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        name.setPadding(dp(10), 0, 0, 0);
+        brand.addView(name);
         TextView heading = addText(title, 31, true, 4);
         heading.setId(R.id.notice_title);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);

@@ -23,7 +23,7 @@
     <string name="event_check_title">Please check the drop-off</string>
     <string name="event_check_body">An hour has passed since boarding without a drop-off tap.</string>
     <string name="public_notification">There’s a new SchoolTap notification.</string>
-    <string name="back_to_alerts">Back to ride alerts</string>
+    <string name="back_to_alerts">Back to parent home</string>
     <string name="detail_title">Ride notification</string>
     <string name="link_title">Connect this phone</string>
     <string name="link_help">Enter the four-character code from your school. You can also paste a previous invitation.</string>
@@ -43,4 +43,21 @@
     <string name="history_row">%1$s · Received %2$s, %3$s</string>
     <string name="manage_connection">Notification and connection settings</string>
     <string name="back_home">Back to parent home</string>
+    <string name="home_on_board">On the bus</string>
+    <string name="home_alighted">Last tap was an exit</string>
+    <string name="home_no_rides">Waiting for the first ride</string>
+    <string name="home_vehicle">Assigned bus · %1$s</string>
+    <string name="home_stop">Bus stop · %1$s</string>
+    <string name="home_stamps_count">Ride stamps · %1$d</string>
+    <string name="home_stamp_sheet">Card %1$d · %2$d of 20 stamps</string>
+    <string name="home_ride_history">Ride history</string>
+    <string name="home_empty_history">The first keyring tap on the bus will appear here.</string>
+    <string name="home_board">Boarded</string>
+    <string name="home_alight">Exited</string>
+    <string name="home_unavailable">Couldn’t load your child’s profile. Check the connection and tap Refresh.</string>
+    <string name="home_loading">Loading your child’s profile…</string>
+    <string name="home_no_children">No children are linked to this phone yet. Open connection settings to enter a guardian code.</string>
+    <string name="home_choose">Switch child</string>
+    <string name="home_offline">Last updated %1$s. Couldn’t refresh the profile.</string>
+    <string name="refresh_home">Refresh</string>
 </resources>

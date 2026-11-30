@@ -15,6 +15,8 @@ import android.service.notification.StatusBarNotification;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** Exercises the same contentIntent that SystemUI sends when the notification is tapped. */
 public final class NotificationProbe extends Instrumentation {
@@ -65,7 +67,7 @@ public final class NotificationProbe extends Instrumentation {
             report.putString("result", "SCHOOLTAP_QA_OK");
             finish(Activity.RESULT_OK, report);
         } catch (Throwable failure) {
-            report.putString("error", failure.toString());
+            report.putString("error", android.util.Log.getStackTraceString(failure));
             finish(Activity.RESULT_CANCELED, report);
         }
     }
@@ -73,14 +75,15 @@ public final class NotificationProbe extends Instrumentation {
     private void verifyLinkedHome(Context target, String owner, Activity main) throws Exception {
         SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
         SharedPreferences history = target.getSharedPreferences("schooltap_received_rides_v1", Context.MODE_PRIVATE);
-        String binding = "emulator-link";
+        String binding = "4b27fb62-27a8-41de-b986-a00000000001";
         long received = System.currentTimeMillis();
         try {
             runOnMainSync(() -> prefs.edit().putString("binding", binding).commit());
             waitForIdleSync();
             runOnMainSync(() -> {
                 requireLabel(main, target.getString(resource(target, owner, "home_title")), false);
-                requireLabel(main, target.getString(resource(target, owner, "recent_empty")), false);
+                if (main.findViewById(target.getResources().getIdentifier("test_notification", "id", owner)) != null)
+                    throw new AssertionError("Connection settings still shown after pairing");
             });
             String rows = new org.json.JSONArray().put(new org.json.JSONArray()
                     .put("emulator-event").put("BOARD").put(received).put("en")).toString();
@@ -96,10 +99,71 @@ public final class NotificationProbe extends Instrumentation {
                     || !binding.equals(detail.getIntent().getStringExtra("binding")))
                 throw new AssertionError("Recent ride did not reopen its scoped details");
             runOnMainSync(detail::finish);
+            waitForIdleSync();
+            verifyProfileAfterRelaunch(target, owner, main, binding, received);
         } finally {
             prefs.edit().remove("binding").commit();
             history.edit().remove(binding).commit();
+            target.getSharedPreferences("schooltap_guardian_home_v1", Context.MODE_PRIVATE).edit().clear().commit();
         }
+    }
+
+    private void verifyProfileAfterRelaunch(Context target, String owner, Activity main,
+                                            String binding, long received) throws Exception {
+        JSONObject ride = new JSONObject().put("event_type", "BOARD").put("tagged_at_ms", received)
+                .put("vehicle_id", "BUS-01").put("stop", "Juniper Gate");
+        JSONObject child = new JSONObject().put("id", "STU-demo-fixture").put("name", "Ari Probe")
+                .put("school_name", "Juniper Academy").put("stop", "Juniper Gate").put("vehicle_id", "BUS-01")
+                .put("status", "ON_BOARD").put("stamps", 2).put("rides", new JSONArray().put(ride));
+        JSONObject data = new JSONObject().put("ok", true).put("children", new JSONArray().put(child));
+        Class<?> home = Class.forName(owner + ".GuardianHome", true, target.getClassLoader());
+        java.lang.reflect.Method cache = home.getDeclaredMethod("cache", Context.class, String.class, JSONObject.class);
+        cache.setAccessible(true);
+        cache.invoke(null, target, binding, data);
+        runOnMainSync(main::finish);
+        waitForIdleSync();
+        Activity reopened = startActivitySync(new Intent().setClassName(owner, owner + ".MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        try {
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                requireContains(reopened, "Ari Probe");
+                requireContains(reopened, "Juniper Academy");
+                requireContains(reopened, "Juniper Gate");
+                requireContains(reopened, target.getString(resource(target, owner, "home_on_board")));
+                requireLabel(reopened, target.getString(resource(target, owner, "home_stamps_count"), 2), false);
+                requireLabel(reopened, target.getString(resource(target, owner, "home_stamp_sheet"), 1, 2), false);
+                requireLabel(reopened, target.getString(resource(target, owner, "home_ride_history")), false);
+                requireLabel(reopened, target.getString(resource(target, owner, "home_board")), true);
+                requireLabel(reopened, target.getString(resource(target, owner, "manage_connection")), false).performClick();
+                requireLabel(reopened, target.getString(resource(target, owner, "back_home")), false).performClick();
+                requireContains(reopened, "Ari Probe");
+            });
+            SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
+            runOnMainSync(() -> prefs.edit().putString("binding", "4b27fb62-27a8-41de-b986-a00000000002").commit());
+            waitForIdleSync();
+            runOnMainSync(() -> {
+                if (containsText(reopened.getWindow().getDecorView(), "Ari Probe"))
+                    throw new AssertionError("Previous child's profile visible after phone binding changed");
+            });
+        } finally {
+            runOnMainSync(reopened::finish);
+        }
+    }
+
+    private static void requireContains(Activity activity, String value) {
+        if (!containsText(activity.getWindow().getDecorView(), value))
+            throw new AssertionError("Profile did not show: " + value);
+    }
+
+    private static boolean containsText(View view, String value) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().contains(value)) return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (containsText(group.getChildAt(i), value)) return true;
+        }
+        return false;
     }
 
     private static int resource(Context ctx, String owner, String name) {

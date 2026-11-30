@@ -38,6 +38,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Receives authority only from a staff-issued, single-use native enrollment code. */
 final class GuardianLink {
     interface Callback { void complete(boolean success); }
+    interface HomeCallback { void complete(JSONObject dashboard); }
     interface SyncCallback { void complete(boolean retry); }
     private static final String FUNCTIONS = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/";
     private static final String DEVICE_ENDPOINT = FUNCTIONS + "guardian-device";
@@ -46,6 +47,7 @@ final class GuardianLink {
     private static final int JOB_ID = 1398030416;
     private static final int URL64 = Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING;
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    private static final ExecutorService HOME = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private GuardianLink() {}
@@ -106,6 +108,38 @@ final class GuardianLink {
         WORK.execute(() -> { if (synchronize(ctx)) schedule(ctx); });
     }
 
+    static void loadHome(Context context, String binding, HomeCallback done) {
+        Context ctx = context.getApplicationContext();
+        HOME.execute(() -> {
+            JSONObject dashboard = null;
+            boolean denied = false;
+            try {
+                if (configured() && !binding.isEmpty() && binding.equals(bindingId(ctx))) {
+                    String secret = deviceSecret(prefs(ctx), false);
+                    if (secret != null) {
+                        JSONObject body = new JSONObject().put("action", "dashboard").put("deviceSecret", secret);
+                        JSONObject data = post(DEVICE_ENDPOINT, body, 1024 * 1024);
+                        if (GuardianHome.valid(data)) dashboard = data;
+                    }
+                }
+            } catch (HttpFailure failure) {
+                denied = failure.status == 403;
+            } catch (Exception unavailable) {
+                // Connectivity failures leave the last successful snapshot available offline.
+            }
+            JSONObject result = dashboard;
+            boolean revoked = denied;
+            MAIN.post(() -> {
+                if (revoked && binding.equals(bindingId(ctx))) {
+                    GuardianHome.clear(ctx);
+                    RideHistory.clear(ctx);
+                    prefs(ctx).edit().remove("binding").remove("recover").apply();
+                }
+                done.complete(result);
+            });
+        });
+    }
+
     static void onNewToken(Context context, String ignoredToken) {
         if (!configured()) return;
         Context ctx = context.getApplicationContext();
@@ -125,6 +159,7 @@ final class GuardianLink {
             return;
         }
         RideHistory.clear(ctx);
+        GuardianHome.clear(ctx);
         WORK.execute(() -> {
             boolean retry = synchronize(ctx);
             if (retry) schedule(ctx);
@@ -149,6 +184,7 @@ final class GuardianLink {
             String secret = deviceSecret(prefs, false);
             if (secret == null) {
                 RideHistory.clear(ctx);
+                GuardianHome.clear(ctx);
                 prefs.edit().remove("revoking").remove("recover").remove("binding").apply();
                 return false;
             }
@@ -168,6 +204,7 @@ final class GuardianLink {
         } catch (HttpFailure failure) {
             if (failure.status == 403 && !revoking) {
                 RideHistory.clear(ctx);
+                GuardianHome.clear(ctx);
                 prefs.edit().remove("binding").remove("recover").apply();
             }
             return failure.transientError();
@@ -212,6 +249,10 @@ final class GuardianLink {
         boolean transientError() { return status == 408 || status == 429 || status >= 500; }
     }
     private static JSONObject post(String endpoint, JSONObject payload) throws Exception {
+        return post(endpoint, payload, 2048);
+    }
+
+    private static JSONObject post(String endpoint, JSONObject payload, int limit) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(endpoint).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -230,7 +271,7 @@ final class GuardianLink {
                 byte[] chunk = new byte[256];
                 int size;
                 while ((size = in.read(chunk)) != -1) {
-                    if (out.size() + size > 2048) throw new IOException("Unexpected device response");
+                    if (out.size() + size > limit) throw new IOException("Unexpected device response");
                     out.write(chunk, 0, size);
                 }
                 JSONObject result = new JSONObject(out.toString("UTF-8"));
