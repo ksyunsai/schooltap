@@ -8,6 +8,45 @@ const headers = {
 };
 const reply = (status: number, body: unknown) => Response.json(body, {status, headers});
 
+type RecordedRide = {at: number; school_id: string; vehicle_id: string; ride_id: string};
+
+async function dispatchPush(base: string, auth: string, ride: RecordedRide): Promise<string> {
+  if (Date.now()-ride.at >= 10*60_000) return 'pending';
+  try {
+    const response = await fetch(new URL('/functions/v1/guardian-reader-tap',base), {
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
+      headers:{Authorization:auth,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'tap',school_id:ride.school_id,vehicle_id:ride.vehicle_id,ride_id:ride.ride_id}),
+    });
+    await response.body?.cancel();
+    return response.ok ? 'accepted' : 'pending';
+  } catch { return 'pending'; }
+}
+
+function streamReceipt(receipt: Record<string, unknown>, delivery: Promise<string>): Response {
+  const encoder = new TextEncoder();
+  const line = (push: string) => encoder.encode(JSON.stringify({...receipt,push}) + '\n');
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(line('pending'));
+      const finish = delivery.then(push => {
+        if (cancelled) return;
+        controller.enqueue(line(push));
+        controller.close();
+      });
+      // Delivery must finish even if the client has already received the saved ride and left.
+      const runtime = (globalThis as typeof globalThis & {
+        EdgeRuntime?: {waitUntil(task: Promise<unknown>): void};
+      }).EdgeRuntime;
+      runtime?.waitUntil(finish);
+    },
+    cancel() { cancelled = true; },
+  });
+  return new Response(stream,{headers:{...headers,'Content-Type':'application/x-ndjson; charset=utf-8',
+    'Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no'}});
+}
+
 // Authentication belongs to the vehicle credential; database state decides the student and event.
 Deno.serve(async (request) => {
   const origin = request.headers.get('Origin');
@@ -66,19 +105,14 @@ Deno.serve(async (request) => {
     if (row.status !== 'saved' || !['BOARD','ALIGHT'].includes(row.event) ||
         !Number.isSafeInteger(row.at) || typeof row.ride_id !== 'string' ||
         typeof row.school_id !== 'string' || typeof row.vehicle_id !== 'string') return reply(503, {status:'unavailable'});
-    if (row.has_guardian === false) return reply(200, {status:'saved',event:row.event,at:row.at,push:'not_linked'});
-    let push = 'pending';
-    if (Date.now()-row.at < 10*60_000) {
-      try {
-        const dispatch = await fetch(new URL('/functions/v1/guardian-reader-tap',base), {
-          method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
-          headers:{Authorization:auth,'Content-Type':'application/json'},
-          body:JSON.stringify({action:'tap',school_id:row.school_id,vehicle_id:row.vehicle_id,ride_id:row.ride_id}),
-        });
-        if (dispatch.ok) push='accepted';
-        await dispatch.body?.cancel();
-      } catch { /* The committed scan can be retried using the same request ID. */ }
-    }
-    return reply(200, {status:'saved',event:row.event,at:row.at,push});
+    const receipt: Record<string, unknown> = {status:'saved',event:row.event,at:row.at};
+    if (typeof row.student_name === 'string' && row.student_name.trim())
+      receipt.student_name = row.student_name.trim().slice(0,120);
+    if (Number.isInteger(row.phrase_idx) && row.phrase_idx >= 0 && row.phrase_idx < 20)
+      receipt.phrase_idx = row.phrase_idx;
+    if (row.has_guardian === false) return reply(200,{...receipt,push:'not_linked'});
+    const delivery = dispatchPush(base,auth,row);
+    if (request.headers.get('Accept') === 'application/x-ndjson') return streamReceipt(receipt,delivery);
+    return reply(200,{...receipt,push:await delivery});
   } catch { return reply(503, {status:'unavailable'}); }
 });

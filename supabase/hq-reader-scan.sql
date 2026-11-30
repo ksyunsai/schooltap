@@ -28,7 +28,7 @@ returns jsonb language sql stable security invoker set search_path='' as $$
     jsonb_build_object('status','denied'));
 $$;
 
-create function public.schooltap_vehicle_record_scan(p_hash text,p_uid text,p_request_id uuid,p_direction text)
+create or replace function public.schooltap_vehicle_record_scan(p_hash text,p_uid text,p_request_id uuid,p_direction text)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare
   vehicle schooltap_guardian_reader_private.credential%rowtype;
@@ -50,7 +50,11 @@ begin
   if vehicle.school_id='ST-PILOT-D9BA56A6E736' and vehicle.vehicle_id='BUS-01' then
     pilot:=public.schooltap_pilot_record_scan(p_hash,p_uid,p_request_id,p_direction);
     if pilot->>'status'='saved' then
-      pilot:=pilot||jsonb_build_object('school_id',vehicle.school_id,'vehicle_id',vehicle.vehicle_id);
+      select r.student_name,r.phrase_idx into recorded.student_name,recorded.phrase_idx
+        from schooltap_guardian_reader_private.pilot_rides r
+        where r.id=pilot->>'ride_id' and r.school_id=vehicle.school_id and r.vehicle_id=vehicle.vehicle_id;
+      pilot:=pilot||jsonb_build_object('school_id',vehicle.school_id,'vehicle_id',vehicle.vehicle_id,
+        'student_name',recorded.student_name,'phrase_idx',recorded.phrase_idx);
     end if;
     return pilot;
   end if;
@@ -89,6 +93,7 @@ begin
   end if;
   return jsonb_build_object('status','saved','ride_id',recorded.id,'event',recorded.event_type,
     'at',recorded.tagged_at_ms,'school_id',vehicle.school_id,'vehicle_id',vehicle.vehicle_id,
+    'student_name',recorded.student_name,'phrase_idx',recorded.phrase_idx,
     'has_guardian',exists(select from schooltap_guardian.links l where l.school_id=vehicle.school_id and l.student_id=rider.id));
 end $$;
 revoke all on function public.schooltap_vehicle_reader_status(text),public.schooltap_vehicle_record_scan(text,text,uuid,text)

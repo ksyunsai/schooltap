@@ -63,6 +63,11 @@ test('pilot scan records one event, scopes the credential and enforces the three
       grant usage on schema schooltap_hq_private, schooltap_guardian to service_role;
       grant select on schooltap_hq_private.schools, schooltap_guardian.links to service_role;`);
     await db.exec(await readFile(new URL('../hq-reader-scan.sql',import.meta.url),'utf8'));
+    await db.exec("update schooltap_guardian_reader_private.credential set revoked_at=null where secret_hash=repeat('a',64); set role service_role");
+    const pilotRetry=(await db.query('select public.schooltap_vehicle_record_scan($1,$2,$3,$4) result',[hash,uid,id,'PICKUP'])).rows[0].result;
+    assert.equal(pilotRetry.student_name,'Test Rider');
+    assert.ok(Number.isInteger(pilotRetry.phrase_idx) && pilotRetry.phrase_idx>=0 && pilotRetry.phrase_idx<20);
+    await db.exec('reset role');
     const first=randomUUID(),second=randomUUID(), academy='ST-HQ-'+first, neighbor='ST-HQ-'+second;
     await db.query("insert into schooltap_hq_private.schools values($1,'Alpha'),($2,'Beta')",[first,second]);
     await db.query(`insert into public.schooltap_students(id,school_id,route_id,name_ko,nfc_uid)
@@ -82,6 +87,8 @@ test('pilot scan records one event, scopes the credential and enforces the three
     assert.deepEqual(await scope([actual[0]]),{status:'ok',school_id:academy,school_name:'Alpha',vehicle_id:'BUS-01'});
     assert.equal((await newScan([actual[0],'11223344',randomUUID(),'PICKUP'])).status,'unknown_tag');
     const saved=await newScan(actual);
+    assert.equal(saved.student_name,'Alex');
+    assert.ok(Number.isInteger(saved.phrase_idx) && saved.phrase_idx>=0 && saved.phrase_idx<20);
     assert.equal(saved.status,'saved'); assert.equal(saved.event,'BOARD'); assert.equal(saved.school_id,academy);
     assert.equal(saved.has_guardian,false);
     assert.deepEqual(await newScan(actual),saved);
@@ -92,6 +99,7 @@ test('pilot scan records one event, scopes the credential and enforces the three
     await db.query('insert into schooltap_guardian.links values($1,$2)',[academy,'a']);
     await db.exec("update public.schooltap_students set last_tap_ms=0 where id='a'; set role service_role");
     const off=await newScan([actual[0],actual[1],randomUUID(),'DROPOFF']);
+    assert.equal(off.student_name,'Alex');
     assert.equal(off.event,'ALIGHT'); assert.equal(off.has_guardian,true);
     await db.exec("reset role; update schooltap_guardian_reader_private.credential set revoked_at=now(); set role service_role");
     assert.equal((await newScan(actual)).status,'denied'); assert.equal((await scope([actual[0]])).status,'denied');
