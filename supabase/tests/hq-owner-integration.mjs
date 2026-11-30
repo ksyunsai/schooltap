@@ -20,7 +20,13 @@ try {
     create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
     create table auth.identities(user_id uuid,provider text,identity_data jsonb);
     create table auth.mfa_amr_claims(session_id uuid,authentication_method text);`);
+  await db.exec(await readFile(new URL("../code-activation-limits.sql",import.meta.url),"utf8"));
   await db.exec(await readFile(new URL("../hq-owner.sql",import.meta.url),"utf8"));
+  // A deployment upgrading an existing schema installs the same function body.
+  const definition = "select pg_get_functiondef('public.schooltap_hq_activate(text,text,text,text)'::regprocedure)";
+  const fresh = (await db.query(definition)).rows[0];
+  await db.exec(await readFile(new URL("../hq-activation-retry.sql",import.meta.url),"utf8"));
+  assert.deepEqual((await db.query(definition)).rows[0],fresh);
   await db.query("insert into auth.users values($1,'owner@example.invalid',now(),false,null),($2,'outsider@example.invalid',now(),false,null)",[owner,outsider]);
   await db.query("insert into auth.sessions values($1,$2,null),($3,$4,null)",[session,owner,outsiderSession,outsider]);
   await db.query("insert into auth.identities select id,'email',jsonb_build_object('email',email) from auth.users");
@@ -30,6 +36,7 @@ try {
     await db.exec("set role "+role);
     await assert.rejects(api("list"),err=>err.code==="42501");
     await assert.rejects(db.query("select * from schooltap_hq_private.schools"),err=>err.code==="42501");
+    await assert.rejects(db.query("select * from schooltap_code_limit_private.failures"),err=>err.code==="42501");
     await db.exec("reset role");
   }
   await db.exec("set role service_role");
@@ -62,7 +69,7 @@ try {
   assert.deepEqual(await status(active.credential),{error:"denied"});
   assert.deepEqual(await api("revoke",null,otherGrant.id,"pending"),{ok:true});
   assert.deepEqual(await activate("X2W3"),{error:"denied"});
-  assert.deepEqual(await activate("A6K9"),{error:"rate_limited"});
+  assert.deepEqual(await activate("A6K9"),{error:"denied"},"same typo does not exhaust the attempt budget");
   const exp=await api("issue_admin",school.id,null,"Expired",sha("T2M8"));
   await db.exec("reset role");
   await db.query("update schooltap_hq_private.directors set expires_at=now()-interval '1 minute' where id=$1",[exp.id]);
@@ -74,8 +81,66 @@ try {
   assert.equal(JSON.stringify(list).includes("hash"),false);
   await db.exec("reset role");
   assert.equal(await result("select count(*)::int as result from schooltap_hq_private.audit where event='activated'"),1);
+  await verifyRetryPolicy(school.id);
   await db.query("delete from schooltap_hq_private.owners where user_id=$1",[owner]);
   await db.exec("set role service_role");
   assert.deepEqual(await api("list"),{error:"denied"},"consumed preapproval cannot restore removed owner");
   console.log("HQ PostgreSQL integration passed, including role grants, verified single-use owner signup, live session binding, school scopes, code collision/reissue/replay/expiry, rate limits, audit and revocation.");
 } finally {await db.close();}
+
+async function verifyRetryPolicy(schoolId) {
+  const clear = () => db.exec("truncate schooltap_code_limit_private.failures");
+  const count = () => result("select count(*)::int as result from schooltap_code_limit_private.failures");
+  const seed = async (n,device,ip,age = "0 seconds") => {
+    for (let i=0; i<n; i++) {
+      const key=randomUUID();
+      await db.query(`insert into schooltap_code_limit_private.failures
+        select 'hq',$1,$2,$3,t,t,t from (select clock_timestamp()-$4::interval as t) seeded`,
+        [sha(device ?? key),sha(key),sha(ip ?? key),age]);
+    }
+  };
+  const denied = {error:"denied"};
+  await clear();
+  await Promise.all(Array.from({length:6}, () => activate("typo"))).then(
+    responses => responses.forEach(response => assert.deepEqual(response,denied)));
+  assert.equal(await count(),1);
+  const firstCharge = (await db.query("select device_charged_at::text as t from schooltap_code_limit_private.failures")).rows[0];
+  assert.deepEqual(await activate("typo"),denied);
+  assert.deepEqual((await db.query("select device_charged_at::text as t from schooltap_code_limit_private.failures")).rows[0],firstCharge);
+  assert.deepEqual(await activate("second typo"),denied);
+  const grant = await api("issue_admin",schoolId,null,"Retry fixture",sha("E6S2"));
+  const connected = await activate("E6S2");
+  assert.ok(grant.id && connected.credential);
+  assert.deepEqual(await activate("E6S2"),connected);
+  assert.equal(await count(),2,"success and successful same-device retries are free");
+  await api("issue_admin",schoolId,null,"Code subsequently issued",sha("typo"));
+  assert.ok((await activate("typo")).credential,"an earlier typo can later be a valid new invitation");
+  assert.deepEqual(await activate("typo","other device"),denied,"stolen/replayed invitation remains invalid");
+  await clear();
+  await seed(7,"near limit","school");
+  const [x,y] = await Promise.all([activate("new wrong A","near limit"),activate("new wrong B","near limit")]);
+  assert.deepEqual([x.error,y.error].sort(),["denied","rate_limited"]);
+  const limited = x.error==="rate_limited" ? x : y;
+  assert.ok(limited.retry_after_seconds>0 && limited.retry_after_seconds<=60);
+  assert.equal(await count(),8,"blocked requests do not reserve failures");
+  await db.exec("update schooltap_code_limit_private.failures set device_charged_at=clock_timestamp()-interval '61 seconds'");
+  assert.deepEqual(await activate("another wrong","near limit"),denied,"short device cooldown recovered");
+  await clear();
+  await seed(20,null,"shared network","2 minutes");
+  const network = await activate("new","device","key","shared network");
+  assert.equal(network.error,"rate_limited");
+  assert.ok(network.retry_after_seconds>170 && network.retry_after_seconds<=180);
+  assert.deepEqual(await activate("new","device","key","other network"),denied,"IP limit is scoped");
+  await clear();
+  await seed(30,null,null,"4 minutes");
+  const global = await activate("new","device","key","other network");
+  assert.equal(global.error,"rate_limited");
+  assert.ok(global.retry_after_seconds>50 && global.retry_after_seconds<=60);
+  assert.equal(await result("select schooltap_code_limit_private.check_code_attempt('pilot',$1,$2,$3) as result",
+    [sha("new"),sha("device"),sha("other network")]),0,"HQ mistakes cannot lock the pilot lane");
+  await db.exec(`update schooltap_code_limit_private.failures set
+    device_charged_at=now()-interval '6 minutes',address_charged_at=now()-interval '6 minutes',
+    global_charged_at=now()-interval '6 minutes'`);
+  assert.deepEqual(await activate("new","device","key","other network"),denied);
+  assert.equal(await count(),1,"expired rolling-window rows are removed");
+}

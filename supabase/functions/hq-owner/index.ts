@@ -74,6 +74,7 @@ export async function handle(req: Request) {
     "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff", "Vary":"Origin",
     "Access-Control-Allow-Methods":"POST, OPTIONS",
     "Access-Control-Allow-Headers":"apikey, authorization, content-type, x-client-info",
+    "Access-Control-Expose-Headers":"Retry-After",
   };
   const fail = (error: string) => Response.json({error},{status: errors[error] || 503,headers});
   if (origin) {
@@ -103,8 +104,16 @@ export async function handle(req: Request) {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
     return data;
   }
-  const success = (data: Json) => typeof data.error === "string" ? fail(Object.hasOwn(errors,data.error) ? data.error : "unavailable")
-    : Response.json(data,{status:200,headers});
+  const success = (data: Json) => {
+    const wait = data.retry_after_seconds;
+    if (data.error === "rate_limited" && typeof wait === "number" && Number.isSafeInteger(wait) && wait > 0 && wait <= 300) {
+      return Response.json({error:"rate_limited",retry_after_seconds:wait}, {
+        status:429, headers:{...headers,"Retry-After":String(wait)},
+      });
+    }
+    return typeof data.error === "string" ? fail(Object.hasOwn(errors,data.error) ? data.error : "unavailable")
+      : Response.json(data,{status:200,headers});
+  };
   try {
     const signer = await crypto.subtle.importKey("raw",encoder.encode(service),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
     const mac = async (domain: string,value: string) => hex(await crypto.subtle.sign("HMAC",signer,encoder.encode("schooltap/hq/v1/"+domain+"/"+value)));

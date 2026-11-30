@@ -11,6 +11,7 @@ test("HQ owner HTTP contract keeps owner and device credentials separate",async 
   const jwt="e30."+Buffer.from(JSON.stringify({sub:user,session_id:session})).toString("base64url")+".signed";
   const cap="sth1_"+"b".repeat(64);
   const rpcCalls=[];
+  let activationLimit = null;
   let goodAuth=true;
   globalThis.fetch=async (url,opts)=>{
     assert.equal(url.origin,project);
@@ -25,6 +26,7 @@ test("HQ owner HTTP contract keeps owner and device credentials separate",async 
     if (url.pathname.endsWith("_activate")) {
       assert.deepEqual(Object.keys(args).sort(),["p_address","p_device","p_hash","p_material"]);
       Object.values(args).forEach(v=>assert.match(v,/^[a-f0-9]{64}$/));
+      if (activationLimit) return Response.json(activationLimit);
       return Response.json({credential:cap,school_id:school,school_name:"school",label:"owner"});
     }
     if (url.pathname.endsWith("_director_status")) {
@@ -65,6 +67,15 @@ test("HQ owner HTTP contract keeps owner and device credentials separate",async 
     const activation=await req({action:"activate_admin",code:code.toLowerCase(),deviceSecret:"x".repeat(43)});
     assert.equal(activation.status,200);
     assert.equal(rpcCalls[0].args.p_code_hash,rpcCalls[1].args.p_hash);
+    activationLimit = {error:"rate_limited",retry_after_seconds:17};
+    const limited = await req({action:"activate_admin",code,deviceSecret:"x".repeat(43)});
+    assert.equal(limited.status,429);
+    assert.equal(limited.headers.get("Retry-After"),"17");
+    assert.deepEqual(await limited.json(),{error:"rate_limited",retry_after_seconds:17});
+    activationLimit = {error:"rate_limited"};
+    const legacyLimit = await req({action:"activate_admin",code,deviceSecret:"x".repeat(43)});
+    assert.equal(legacyLimit.status,429);
+    assert.equal(legacyLimit.headers.get("Retry-After"),null);
     assert.equal((await req({action:"director_status"},cap)).status,403);
     assert.equal((await req({action:"director_status"},jwt)).status,403);
   } finally {

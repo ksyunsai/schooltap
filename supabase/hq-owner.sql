@@ -1,3 +1,4 @@
+-- Install code-activation-limits.sql before this full bootstrap.
 -- HQ data is isolated from anonymous demo tables. Only trusted project operators
 -- may provision an existing, verified auth.users.id into owners via SQL.
 begin;
@@ -46,10 +47,6 @@ create table schooltap_hq_private.codes (
   retain_until timestamptz not null
 );
 create index schooltap_hq_codes_expiry on schooltap_hq_private.codes(retain_until);
-create table schooltap_hq_private.attempts (
-  bucket text not null, window_id bigint not null, used integer not null,
-  primary key(bucket,window_id)
-);
 create table schooltap_hq_private.audit (
   id uuid primary key default gen_random_uuid(),
   actor_user_id uuid,
@@ -63,13 +60,11 @@ alter table schooltap_hq_private.owner_approvals enable row level security;
 alter table schooltap_hq_private.schools enable row level security;
 alter table schooltap_hq_private.directors enable row level security;
 alter table schooltap_hq_private.codes enable row level security;
-alter table schooltap_hq_private.attempts enable row level security;
 alter table schooltap_hq_private.audit enable row level security;
 revoke all on all tables in schema schooltap_hq_private from public, anon, authenticated, service_role;
 grant select, insert on schooltap_hq_private.schools to service_role;
 grant select, insert, update(activated_at,revoked_at,device_hash,credential_hash) on schooltap_hq_private.directors to service_role;
 grant select, insert, delete on schooltap_hq_private.codes to service_role;
-grant select, insert, update, delete on schooltap_hq_private.attempts to service_role;
 grant insert on schooltap_hq_private.audit to service_role;
 
 -- No grant on auth.sessions or owner registry is needed by the API role.
@@ -96,14 +91,6 @@ begin
     return true;
   end if;
   return exists(select from schooltap_hq_private.owners where user_id=p_user);
-end $$;
-create function schooltap_hq_private.take_attempt(p_bucket text,p_limit integer)
-returns boolean language plpgsql security invoker set search_path='' as $$
-declare slot bigint:=floor(extract(epoch from clock_timestamp()) / 300);
-begin
-  insert into schooltap_hq_private.attempts as a (bucket,window_id,used) values (p_bucket,slot,1)
-    on conflict(bucket,window_id) do update set used=a.used+1 where a.used<p_limit;
-  return found;
 end $$;
 
 create function public.schooltap_hq_owner(p_user uuid,p_session uuid,p_action text,
@@ -189,30 +176,33 @@ declare
   credential_hash_value text;
   school_name text;
   t timestamptz;
+  wait_seconds integer;
 begin
   if coalesce(p_hash,'') !~ '^[a-f0-9]{64}$' or coalesce(p_device,'') !~ '^[a-f0-9]{64}$'
       or coalesce(p_material,'') !~ '^[a-f0-9]{64}$' or coalesce(p_address,'') !~ '^[a-f0-9]{64}$' then
     return jsonb_build_object('error','invalid');
   end if;
-  delete from schooltap_hq_private.attempts where window_id < floor(extract(epoch from clock_timestamp()) / 300) - 1;
-  if not schooltap_hq_private.take_attempt(p_address,5) then return jsonb_build_object('error','rate_limited'); end if;
-  if not schooltap_hq_private.take_attempt('global',30) then return jsonb_build_object('error','rate_limited'); end if;
+  wait_seconds := schooltap_code_limit_private.check_code_attempt('hq',p_hash,p_device,p_address);
+  if wait_seconds>0 then
+    return jsonb_build_object('error','rate_limited','retry_after_seconds',wait_seconds);
+  end if;
   select d.* into director from schooltap_hq_private.directors d
     join schooltap_hq_private.codes c on c.director_id=d.id where c.code_hash=p_hash for update of d;
   t:=clock_timestamp();
-  if not found or director.revoked_at is not null or director.expires_at<=t
-      or (director.device_hash is not null and director.device_hash<>p_device) then
-    return jsonb_build_object('error','denied');
-  end if;
   -- A token can be regenerated for a lost HTTP response only by the same device within
   -- the original claim window. A later reuse of a short code produces a new grant ID and token.
   credential:='sth1_'||encode(sha256(convert_to(director.id::text||'/'||p_material,'UTF8')),'hex');
   credential_hash_value:=encode(sha256(convert_to(credential,'UTF8')),'hex');
+  if director.id is null or director.revoked_at is not null or director.expires_at<=t
+      or (director.activated_at is not null and
+        (director.device_hash is distinct from p_device or director.credential_hash is distinct from credential_hash_value)) then
+    perform schooltap_code_limit_private.record_code_failure('hq',p_hash,p_device,p_address);
+    return jsonb_build_object('error','denied');
+  end if;
   if director.activated_at is null then
     update schooltap_hq_private.directors set activated_at=t,device_hash=p_device,credential_hash=credential_hash_value
       where id=director.id;
     insert into schooltap_hq_private.audit(school_id,director_id,event) values(director.school_id,director.id,'activated');
-  elsif director.credential_hash<>credential_hash_value then return jsonb_build_object('error','denied');
   end if;
   select name into strict school_name from schooltap_hq_private.schools where id=director.school_id;
   return jsonb_build_object('credential',credential,'school_id',director.school_id,'school_name',school_name,'label',director.label);
@@ -225,10 +215,10 @@ returns jsonb language sql stable security invoker set search_path='' as $$
     where d.credential_hash=p_hash and d.activated_at is not null and d.revoked_at is null),jsonb_build_object('error','denied'))
 $$;
 revoke all on function schooltap_hq_private.owner_allowed(uuid,uuid),
-  schooltap_hq_private.take_attempt(text,integer),public.schooltap_hq_owner(uuid,uuid,text,uuid,uuid,text,text),
+  public.schooltap_hq_owner(uuid,uuid,text,uuid,uuid,text,text),
   public.schooltap_hq_activate(text,text,text,text),public.schooltap_hq_director_status(text)
   from public,anon,authenticated;
 grant execute on function schooltap_hq_private.owner_allowed(uuid,uuid),
-  schooltap_hq_private.take_attempt(text,integer),public.schooltap_hq_owner(uuid,uuid,text,uuid,uuid,text,text),
+  public.schooltap_hq_owner(uuid,uuid,text,uuid,uuid,text,text),
   public.schooltap_hq_activate(text,text,text,text),public.schooltap_hq_director_status(text) to service_role;
 commit;
