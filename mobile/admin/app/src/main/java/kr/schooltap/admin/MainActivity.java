@@ -72,6 +72,8 @@ public final class MainActivity extends Activity {
     private final Runnable retryTick = this::updateConnect;
     private boolean resumed;
     private boolean showingServerWait;
+    private DirectorDashboard director;
+    private String dashboardNotice;
 
     private static String compactCode(String input) {
         return input.trim().replaceAll("[-\\s]", "").toUpperCase(Locale.ROOT);
@@ -88,6 +90,7 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(GREEN);
         getWindow().setNavigationBarColor(GREEN);
         access = new DeviceAccess(this);
+        director = new DirectorDashboard(this);
         credential = access.read();
         pilotSignIn = saved != null && saved.getBoolean("pilotSignIn");
         if (saved != null) retries.restore(saved.getLongArray("retryUntil"));
@@ -112,7 +115,7 @@ public final class MainActivity extends Activity {
         if (credential.matches(DIRECTOR_KEY)) {
             status = null;
             render(null);
-            request(credential, "director_status", null);
+            request(credential, "director_dashboard", null);
         } else {
             request(credential, "status", null);
         }
@@ -239,6 +242,7 @@ public final class MainActivity extends Activity {
         } else if (status != null && credential.matches(DIRECTOR_KEY)) {
             text(panel, status.optString("school_name"), 23, true, 20);
             text(panel, getString(R.string.hq_director, status.optString("label")), 17, false, 8);
+            director.render(status);
         } else if (status != null) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -256,7 +260,7 @@ public final class MainActivity extends Activity {
             text(panel, getString(R.string.section), 19, true, 20);
             button(R.string.guardian, true, () -> request(credential, "issue_guardian", null));
             button(R.string.vehicle, false, () -> request(credential, "issue_vehicle", null));
-            if (!status.optBoolean("has_tag")) button(R.string.tag, false, this::startScan);
+            if (!status.optBoolean("has_tag")) button(R.string.tag, false, () -> startScan(null));
             button(R.string.web, false, () -> openWeb("ADMIN"));
             button(R.string.reader, false, () -> openWeb("READER"));
         }
@@ -303,14 +307,38 @@ public final class MainActivity extends Activity {
         access.clear();
         credential = null;
         status = null;
+        dashboardNotice = null;
+        director = new DirectorDashboard(this);
         render(message);
     }
 
-    private void request(String key, String action, String uid) {
+    void directorHeading(int resource, int count) {
+        text(panel, getString(resource, count), 19, true, 20);
+    }
+
+    void directorButton(int resource, boolean primary, Runnable handler) {
+        button(resource, primary, handler);
+    }
+
+    void directorRequest(String action, JSONObject fields) {
+        if (credential != null && credential.matches(DIRECTOR_KEY) && status != null) {
+            request(credential, action, fields);
+        }
+    }
+
+    static JSONObject fields(String... pairs) {
+        JSONObject obj = new JSONObject();
+        try {
+            for (int i = 0; i < pairs.length; i += 2) obj.put(pairs[i], pairs[i + 1]);
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+        return obj;
+    }
+
+    private void request(String key, String action, JSONObject fields) {
         if (busy || key == null) return;
         busy = true;
         lockControls(true, panel);
-        feedback.setText(("status".equals(action) || "director_status".equals(action))
+        feedback.setText(("status".equals(action) || "director_dashboard".equals(action))
                 ? R.string.checking : R.string.waiting);
         worker.execute(() -> {
             try {
@@ -320,11 +348,12 @@ public final class MainActivity extends Activity {
                     case "activate_hq":
                         result = AdminApi.activate(key, access.installationSecret(), "activate_hq".equals(action));
                         break;
-                    case "director_status":
-                        result = AdminApi.directorStatus(key);
-                        break;
                     default:
-                        result = AdminApi.post(key, action, uid);
+                        if (key.matches(DIRECTOR_KEY) && action.startsWith("director_")) {
+                            result = AdminApi.director(key, action, fields);
+                        } else {
+                            result = AdminApi.post(key, action, fields == null ? null : fields.getString("uid"));
+                        }
                 }
                 runOnUiThread(() -> finish(key, action, result));
             } catch (Exception e) {
@@ -357,7 +386,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (result.status == 401 || result.status == 403) {
-            if ("director_status".equals(action)) {
+            if (key.matches(DIRECTOR_KEY)) {
                 pilotSignIn = false;
                 forget(getString(R.string.hq_inactive));
             } else if (credential != null) {
@@ -368,8 +397,12 @@ public final class MainActivity extends Activity {
             return;
         }
         if (result.data == null) {
-            feedback.setText(result.status == 429 ? R.string.limited :
-                    result.status == 409 ? R.string.conflict : R.string.failed);
+            int message = R.string.failed;
+            if (result.status == 429) message = R.string.limited;
+            if (result.status == 409 && ("bind_tag".equals(action) || "director_bind_tag".equals(action)))
+                message = R.string.director_tag_conflict;
+            if (result.status == 400 && "director_add_student".equals(action)) message = R.string.director_fields_invalid;
+            feedback.setText(message);
             return;
         }
         try {
@@ -385,12 +418,21 @@ public final class MainActivity extends Activity {
                 credential = exchanged;
                 render(null);
                 refreshStatus();
-            } else if ("director_status".equals(action)) {
+            } else if ("director_dashboard".equals(action)) {
                 result.data.getString("school_id");
                 result.data.getString("school_name");
                 result.data.getString("label");
+                result.data.getJSONArray("students");
+                result.data.getJSONArray("rides");
                 status = result.data;
-                render(getString(R.string.connected));
+                render(dashboardNotice);
+                dashboardNotice = null;
+            } else if ("director_add_student".equals(action) || "director_bind_tag".equals(action)) {
+                if (result.data.getString("id").isEmpty()) throw new JSONException("Missing student");
+                boolean added = "director_add_student".equals(action);
+                if (added) director.clearDraft();
+                dashboardNotice = getString(added ? R.string.director_added : R.string.tag_done);
+                refreshStatus();
             } else if ("status".equals(action)) {
                 JSONObject data = result.data;
                 data.getString("student_name");
@@ -412,12 +454,12 @@ public final class MainActivity extends Activity {
                 if (status != null) status.put("has_tag", true);
                 render(getString(R.string.tag_done));
             } else {
-                boolean guardian = "issue_guardian".equals(action);
+                boolean guardian = "issue_guardian".equals(action) || "director_guardian_code".equals(action);
                 String compact = compactCode(result.data.getString("code"));
                 if (!compact.matches(SHORT_CODE)) throw new JSONException("Invalid code");
                 String expires = result.data.getString("expires_at");
                 feedback.setText("");
-                showCode(guardian, groupedCode(compact), expires);
+                showCode(guardian, groupedCode(compact), expires, action.startsWith("director_"));
             }
         } catch (JSONException e) {
             feedback.setText(R.string.failed);
@@ -434,11 +476,12 @@ public final class MainActivity extends Activity {
         return value;
     }
 
-    private void showCode(boolean guardian, String code, String expires) {
+    private void showCode(boolean guardian, String code, String expires, boolean headquarters) {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(24), 0, dp(24), dp(8));
-        text(content, getString(guardian ? R.string.guardian_help : R.string.vehicle_help), 16, false, 12);
+        text(content, getString(guardian ? R.string.guardian_help :
+                headquarters ? R.string.director_vehicle_help : R.string.vehicle_help), 16, false, 12);
         TextView value = text(content, code, 26, true, 10);
         value.setTypeface(Typeface.MONOSPACE);
         value.setTextIsSelectable(true);
@@ -459,6 +502,24 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    void openDirectorReader(JSONObject dashboard, boolean share) {
+        String school = dashboard.optString("vehicle_school_id");
+        if (!school.matches("ST-HQ-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            feedback.setText(R.string.failed);
+            return;
+        }
+        Uri reader = Uri.parse("https://ksyunsai.github.io/schooltap/").buildUpon()
+                .appendQueryParameter("role", "READER").appendQueryParameter("schoolId", school)
+                .appendQueryParameter("lang", "ko".equals(Locale.getDefault().getLanguage()) ? "ko" : "en")
+                .appendQueryParameter("sbUrl", "https://vhwdxgpnubmieytjuaaw.supabase.co")
+                .appendQueryParameter("sbKey", PUBLIC_KEY).build();
+        Intent action = share ? Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                .setType("text/plain").putExtra(Intent.EXTRA_TEXT, reader.toString()), getString(R.string.director_share_reader)) :
+                new Intent(Intent.ACTION_VIEW, reader);
+        try { startActivity(action); }
+        catch (ActivityNotFoundException e) { feedback.setText(R.string.unavailable); }
+    }
+
     private void openWeb(String role) {
         Uri.Builder link = Uri.parse("https://ksyunsai.github.io/schooltap/").buildUpon()
                 .appendQueryParameter("role", role)
@@ -471,7 +532,7 @@ public final class MainActivity extends Activity {
         catch (ActivityNotFoundException e) { Toast.makeText(this, R.string.unavailable, Toast.LENGTH_LONG).show(); }
     }
 
-    private void startScan() {
+    void startScan(JSONObject student) {
         if (adapter == null) { feedback.setText(R.string.nfc_need); return; }
         if (!adapter.isEnabled()) {
             new AlertDialog.Builder(this).setMessage(R.string.nfc_off).setNegativeButton(R.string.cancel, null)
@@ -487,7 +548,7 @@ public final class MainActivity extends Activity {
         scanner.setOnDismissListener(d -> stopScan());
         scanner.show();
         try {
-            adapter.enableReaderMode(this, tag -> runOnUiThread(() -> scanned(tag)),
+            adapter.enableReaderMode(this, tag -> runOnUiThread(() -> scanned(tag, student)),
                     NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B |
                     NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V |
                     NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, null);
@@ -505,7 +566,7 @@ public final class MainActivity extends Activity {
         scanner = null;
     }
 
-    private void scanned(Tag tag) {
+    private void scanned(Tag tag, JSONObject student) {
         if (!scanning || isFinishing() || isDestroyed()) return;
         stopScan();
         byte[] bytes = tag.getId();
@@ -517,8 +578,12 @@ public final class MainActivity extends Activity {
         for (byte b : bytes) id.append(String.format(Locale.ROOT, "%02X", b & 0xff));
         String uid = id.toString();
         if (status == null) return;
+        if (student != null) {
+            director.confirmBind(student, uid);
+            return;
+        }
         new AlertDialog.Builder(this).setMessage(getString(R.string.tag_confirm, uid, status.optString("student_name")))
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.assign, (d, w) -> request(credential, "bind_tag", uid)).show();
+                .setPositiveButton(R.string.assign, (d, w) -> request(credential, "bind_tag", fields("uid", uid))).show();
     }
 }

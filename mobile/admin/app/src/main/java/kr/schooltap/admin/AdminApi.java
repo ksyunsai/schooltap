@@ -30,8 +30,9 @@ final class AdminApi {
         return call(headquarters ? "hq-owner" : "pilot-short-code", null, body);
     }
 
-    static Result directorStatus(String credential) throws Exception {
-        return call("hq-owner", credential, new JSONObject().put("action", "director_status"));
+    static Result director(String credential, String action, JSONObject fields) throws Exception {
+        JSONObject body = fields == null ? new JSONObject() : fields;
+        return call("hq-owner", credential, body.put("action", action));
     }
 
     static Result post(String credential, String action, String uid) throws Exception {
@@ -89,7 +90,7 @@ final class AdminApi {
             byte[] chunk = new byte[1024];
             int count;
             while ((count = in.read(chunk)) != -1) {
-                if (out.size() + count > 8192) throw new IOException("Response exceeds size limit");
+                if (out.size() + count > 1024 * 1024) throw new IOException("Response exceeds size limit");
                 out.write(chunk, 0, count);
             }
             return new JSONObject(out.toString("UTF-8"));
