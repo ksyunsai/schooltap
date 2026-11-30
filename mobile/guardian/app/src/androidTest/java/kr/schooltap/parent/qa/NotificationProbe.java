@@ -12,11 +12,17 @@ import android.os.Bundle;
 import android.os.Build;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebView;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Exercises the same contentIntent that SystemUI sends when the notification is tapped. */
 public final class NotificationProbe extends Instrumentation {
@@ -79,9 +85,9 @@ public final class NotificationProbe extends Instrumentation {
         long received = System.currentTimeMillis();
         try {
             runOnMainSync(() -> prefs.edit().putString("binding", binding).commit());
-            waitForIdleSync();
+            awaitWeb(main, "location.href === 'https://appassets.androidplatform.net/guardian-home/index.html'"
+                    + " && Boolean(document.querySelector('#home[data-phase]'))", "bundled guardian home after pairing");
             runOnMainSync(() -> {
-                requireLabel(main, target.getString(resource(target, owner, "home_title")), false);
                 if (main.findViewById(target.getResources().getIdentifier("test_notification", "id", owner)) != null)
                     throw new AssertionError("Connection settings still shown after pairing");
             });
@@ -90,10 +96,7 @@ public final class NotificationProbe extends Instrumentation {
             runOnMainSync(() -> history.edit().putString(binding, rows).commit());
             waitForIdleSync();
             ActivityMonitor opened = addMonitor(owner + ".AlertActivity", null, false);
-            runOnMainSync(() -> {
-                TextView row = requireLabel(main, "Boarding confirmed", true);
-                if (!row.performClick()) throw new AssertionError("Recent ride cannot be opened");
-            });
+            clickWeb(main, "[data-action=alert][data-index='0']");
             Activity detail = waitForMonitorWithTimeout(opened, 6000);
             if (detail == null || !"BOARD".equals(detail.getIntent().getStringExtra("event"))
                     || !binding.equals(detail.getIntent().getStringExtra("binding")))
@@ -105,6 +108,7 @@ public final class NotificationProbe extends Instrumentation {
             prefs.edit().remove("binding").commit();
             history.edit().remove(binding).commit();
             target.getSharedPreferences("schooltap_guardian_home_v1", Context.MODE_PRIVATE).edit().clear().commit();
+            target.getSharedPreferences("schooltap_guardian_tasks_v1", Context.MODE_PRIVATE).edit().clear().commit();
         }
     }
 
@@ -115,7 +119,10 @@ public final class NotificationProbe extends Instrumentation {
         JSONObject child = new JSONObject().put("id", "STU-demo-fixture").put("name", "Ari Probe")
                 .put("school_name", "Juniper Academy").put("stop", "Juniper Gate").put("vehicle_id", "BUS-01")
                 .put("status", "ON_BOARD").put("stamps", 2).put("rides", new JSONArray().put(ride));
-        JSONObject data = new JSONObject().put("ok", true).put("children", new JSONArray().put(child));
+        JSONObject sibling = new JSONObject().put("id", "STU-second-fixture").put("name", "Jo Probe")
+                .put("school_name", "Juniper Academy").put("stop", "River Gate").put("vehicle_name", "Bus 2")
+                .put("vehicle_id", "BUS-02").put("status", "NO_RECORD").put("stamps", 0).put("rides", new JSONArray());
+        JSONObject data = new JSONObject().put("ok", true).put("children", new JSONArray().put(child).put(sibling));
         Class<?> home = Class.forName(owner + ".GuardianHome", true, target.getClassLoader());
         java.lang.reflect.Method cache = home.getDeclaredMethod("cache", Context.class, String.class, JSONObject.class);
         cache.setAccessible(true);
@@ -125,55 +132,122 @@ public final class NotificationProbe extends Instrumentation {
         Activity reopened = startActivitySync(new Intent().setClassName(owner, owner + ".MainActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         try {
-            waitForIdleSync();
-            runOnMainSync(() -> {
-                requireContains(reopened, "Ari Probe");
-                requireContains(reopened, "Juniper Academy");
-                requireContains(reopened, "Juniper Gate");
-                requireContains(reopened, target.getString(resource(target, owner, "home_on_board")));
-                requireLabel(reopened, target.getString(resource(target, owner, "home_stamps_count"), 2), false);
-                requireLabel(reopened, target.getString(resource(target, owner, "home_stamp_sheet"), 1, 2), false);
-                requireLabel(reopened, target.getString(resource(target, owner, "home_ride_history")), false);
-                requireLabel(reopened, target.getString(resource(target, owner, "home_board")), true);
-                requireLabel(reopened, target.getString(resource(target, owner, "manage_connection")), false).performClick();
-                requireLabel(reopened, target.getString(resource(target, owner, "back_home")), false).performClick();
-                requireContains(reopened, "Ari Probe");
-            });
+            String firstChild = "document.querySelector('#profile-name')?.textContent.includes('Ari Probe')";
+            awaitWeb(reopened, firstChild, "first child's profile at cold launch");
+            awaitWeb(reopened, "document.body.innerText.includes('Juniper Academy')"
+                    + " && document.body.innerText.includes('Juniper Gate')"
+                    + " && /2/.test(document.querySelector('#stamp-count')?.textContent)"
+                    + " && Boolean(document.querySelector('#ride-status')?.textContent.trim())"
+                    + " && Boolean(document.querySelector('[data-ride-index=\"0\"]'))",
+                    "first child's academy, stop, stamps, status and recorded ride");
+            clickWeb(reopened, "[data-ride-index='0']");
+            awaitWeb(reopened, "document.querySelector('dialog[open]')?.textContent.includes('Juniper Gate')", "ride details");
+            clickWeb(reopened, "dialog[open] .button");
+            clickWeb(reopened, "[data-tab=bus]");
+            awaitWeb(reopened, "document.querySelector('.bus-card')?.textContent.includes('Juniper Gate')", "assigned bus and stop");
+            clickWeb(reopened, "[data-tab=tasks]");
+            awaitWeb(reopened, "document.querySelector('#task-text')", "child checklist");
+            evaluate(reopened, "document.querySelector('#task-text').value='Bring a uniform'");
+            clickWeb(reopened, ".task-add");
+            awaitWeb(reopened, "document.querySelector('.task-row')?.innerText.includes('Bring a uniform')", "saved checklist item");
+            clickWeb(reopened, "[data-action=child][data-index='1']");
+            awaitWeb(reopened, "document.querySelector('#profile-name')?.textContent.includes('Jo Probe')"
+                    + " && document.body.innerText.includes('River Gate') && !document.body.innerText.includes('Juniper Gate')"
+                    + " && /0/.test(document.querySelector('#stamp-count')?.textContent)"
+                    + " && !document.querySelector('[data-ride-index]')", "sibling with no rides");
+            clickWeb(reopened, "[data-tab=tasks]");
+            awaitWeb(reopened, "document.querySelector('#task-text') && !document.querySelector('.task-row')",
+                    "first child's checklist hidden from sibling");
+            clickWeb(reopened, "[data-action=child][data-index='0']");
+            awaitWeb(reopened, firstChild, "restored first child");
+            clickWeb(reopened, "[data-action=settings]");
+            pressNative(reopened, target.getString(resource(target, owner, "back_home")));
+            awaitWeb(reopened, firstChild, "web home after returning from native settings");
             SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
             runOnMainSync(() -> prefs.edit().putString("binding", "4b27fb62-27a8-41de-b986-a00000000002").commit());
-            waitForIdleSync();
-            runOnMainSync(() -> {
-                if (containsText(reopened.getWindow().getDecorView(), "Ari Probe"))
-                    throw new AssertionError("Previous child's profile visible after phone binding changed");
-            });
+            awaitWeb(reopened, "!!document.querySelector('#home[data-phase]')"
+                    + " && !document.body.innerText.includes('Ari Probe') && !document.body.innerText.includes('Jo Probe')"
+                    + " && !document.querySelector('[data-ride-index]')", "previous family's data cleared");
         } finally {
             runOnMainSync(reopened::finish);
         }
     }
 
-    private static void requireContains(Activity activity, String value) {
-        if (!containsText(activity.getWindow().getDecorView(), value))
-            throw new AssertionError("Profile did not show: " + value);
-    }
-
-    private static boolean containsText(View view, String value) {
-        if (view instanceof TextView && ((TextView) view).getText().toString().contains(value)) return true;
+    private static WebView findWeb(View view) {
+        if (view instanceof WebView) return (WebView) view;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++)
-                if (containsText(group.getChildAt(i), value)) return true;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                WebView nested = findWeb(group.getChildAt(i));
+                if (nested != null) return nested;
+            }
         }
-        return false;
+        return null;
     }
 
     private static int resource(Context ctx, String owner, String name) {
         return ctx.getResources().getIdentifier(name, "string", owner);
     }
 
-    private static TextView requireLabel(Activity activity, String label, boolean prefix) {
-        TextView found = findLabel(activity.getWindow().getDecorView(), label, prefix);
-        if (found == null) throw new AssertionError("Missing guardian home label: " + label);
-        return found;
+    private String evaluate(Activity activity, String expression) throws InterruptedException {
+        AtomicReference<String> value = new AtomicReference<>();
+        CountDownLatch complete = new CountDownLatch(1);
+        runOnMainSync(() -> {
+            WebView web = findWeb(activity.getWindow().getDecorView());
+            if (web == null) { complete.countDown(); return; }
+            web.evaluateJavascript(expression, result -> { value.set(result); complete.countDown(); });
+        });
+        complete.await(2, TimeUnit.SECONDS);
+        return value.get();
+    }
+
+    private void awaitWeb(Activity activity, String expression, String description) throws InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + 15000;
+        do {
+            if ("true".equals(evaluate(activity, "Boolean(" + expression + ")"))) return;
+            SystemClock.sleep(110);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Missing web home state: " + description);
+    }
+
+    private void clickWeb(Activity activity, String selector) throws Exception {
+        String element = "document.querySelector(" + JSONObject.quote(selector) + ")";
+        awaitWeb(activity, element, selector);
+        evaluate(activity, element + ".scrollIntoView({block:'center',inline:'center',behavior:'instant'})");
+        String box = "(() => {const r=" + element + ".getBoundingClientRect();"
+                + "return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerWidth]})()";
+        JSONArray point = new JSONArray(evaluate(activity, box));
+        float xRatio = (float) point.getDouble(0);
+        float yRatio = (float) point.getDouble(1);
+        float[] coordinates = new float[2];
+        runOnMainSync(() -> {
+            WebView web = findWeb(activity.getWindow().getDecorView());
+            int[] location = new int[2];
+            web.getLocationOnScreen(location);
+            coordinates[0] = location[0] + web.getWidth() * xRatio;
+            coordinates[1] = location[1] + web.getWidth() * yRatio;
+        });
+        long now = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, coordinates[0], coordinates[1], 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            sendPointerSync(event);
+            event.recycle();
+        }
+    }
+
+    private void pressNative(Activity activity, String label) {
+        long deadline = SystemClock.elapsedRealtime() + 8000;
+        do {
+            boolean[] clicked = {false};
+            runOnMainSync(() -> {
+                TextView button = findLabel(activity.getWindow().getDecorView(), label, false);
+                if (button != null) clicked[0] = button.performClick();
+            });
+            if (clicked[0]) return;
+            SystemClock.sleep(110);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Missing native settings action: " + label);
     }
 
     private static TextView findLabel(View view, String label, boolean prefix) {

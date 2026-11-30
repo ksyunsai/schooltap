@@ -55,7 +55,10 @@ final class GuardianHome {
     }
 
     static long received(Context ctx) { return prefs(ctx).getLong("received", 0); }
-    static void clear(Context ctx) { prefs(ctx).edit().clear().apply(); }
+    static void clear(Context ctx) {
+        prefs(ctx).edit().clear().apply();
+        GuardianTasks.clear(ctx);
+    }
 
     private TextView text(LinearLayout container, String value, int size, int color, boolean bold, int margin) {
         TextView label = new TextView(app);

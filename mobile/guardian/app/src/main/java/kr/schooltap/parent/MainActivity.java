@@ -11,13 +11,17 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.Toast;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 
-public final class MainActivity extends Screen {
+public final class MainActivity extends Screen implements GuardianWebView.Host {
     private static final int TEST_PERMISSION = 10;
     private static final int ENROLL_PERMISSION = 11;
     private TextView notice;
@@ -32,6 +36,10 @@ public final class MainActivity extends Screen {
     private String selectedChild = "";
     private boolean homeUnavailable;
     private GuardianHome home;
+    private GuardianWebView web;
+    private boolean webUnavailable;
+    private JSONArray renderedChildren = new JSONArray();
+    private java.util.List<RideHistory.Entry> renderedAlerts = java.util.Collections.emptyList();
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (prefs, key) -> {
         if (busy || isFinishing() || isDestroyed()) return;
         boolean linked = GuardianLink.isLinked(this);
@@ -73,10 +81,17 @@ public final class MainActivity extends Screen {
         super.onStop();
     }
 
+    @Override protected void onDestroy() {
+        releaseWeb();
+        super.onDestroy();
+    }
+
     private void show() {
         String binding = GuardianLink.bindingId(this);
         if (!displayedBinding.equals(binding)) {
             if (!displayedBinding.isEmpty()) selectedChild = "";
+            releaseWeb();
+            webUnavailable = false;
             displayedBinding = binding;
             loadingBinding = "";
             homeUnavailable = false;
@@ -85,11 +100,18 @@ public final class MainActivity extends Screen {
         invitation = null;
         connect = null;
         if (showingHome) {
-            screen(R.string.home_title);
             notice = null;
-            showHome();
+            if (!webUnavailable) {
+                try {
+                    showWebHome(binding);
+                    return;
+                } catch (RuntimeException unavailable) { webUnavailable = true; releaseWeb(); }
+            }
+            screen(R.string.home_title);
+            showNativeHome();
             return;
         }
+        releaseWeb();
         screen(managing ? R.string.manage_connection : R.string.screen_title);
         if (managing && GuardianLink.isLinked(this)) {
             button(R.string.back_home, true, 12, view -> { if (!busy) { managing = false; show(); fetchHome(); } });
@@ -141,6 +163,11 @@ public final class MainActivity extends Screen {
             if (!busy) { managing = false; show(); fetchHome(); }
             return;
         }
+        if (showingHome && web != null) {
+            GuardianWebView active = web;
+            active.back(() -> { if (web == active && !isFinishing()) super.onBackPressed(); });
+            return;
+        }
         super.onBackPressed();
     }
 
@@ -158,7 +185,104 @@ public final class MainActivity extends Screen {
         });
     }
 
-    private void showHome() {
+    private void showWebHome(String binding) {
+        if (web == null) {
+            web = new GuardianWebView(this, binding, this);
+            FrameLayout frame = new FrameLayout(this);
+            frame.setBackgroundColor(0xfff8fafc);
+            frame.setOnApplyWindowInsetsListener((v, insets) -> {
+                v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+            frame.addView(web, new FrameLayout.LayoutParams(-1,-1));
+            setContentView(frame);
+            web.open();
+        }
+        JSONObject dashboard = GuardianHome.cached(this,binding);
+        renderedChildren = dashboard == null ? new JSONArray() : dashboard.optJSONArray("children");
+        if (childIndex(selectedChild) < 0)
+            selectedChild = renderedChildren.length() == 0 ? "" : renderedChildren.optJSONObject(0).optString("id");
+        renderedAlerts = RideHistory.recent(this);
+        JSONArray alerts = new JSONArray();
+        try {
+            for (RideHistory.Entry entry : renderedAlerts) {
+                int[] copy = RideAlerts.copy(entry.kind);
+                alerts.put(new JSONObject().put("title",RideAlerts.localized(this,entry.language).getString(copy[0]))
+                        .put("received",entry.received));
+            }
+            String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable ? "offline" : "ready");
+            web.render(new JSONObject().put("language",RideAlerts.appLanguage(this)).put("phase",phase)
+                    .put("children",renderedChildren).put("selectedChildId",selectedChild).put("alerts",alerts)
+                    .put("tasks",GuardianTasks.list(this,binding,selectedChild))
+                    .put("lastUpdated",dashboard == null ? 0 : GuardianHome.received(this)));
+        } catch (JSONException invalid) { failed(web); }
+    }
+
+    private int childIndex(String id) {
+        for (int i=0; i<renderedChildren.length(); i++) {
+            if (id.equals(renderedChildren.optJSONObject(i).optString("id"))) return i;
+        }
+        return -1;
+    }
+
+    private void releaseWeb() {
+        GuardianWebView previous = web;
+        web = null;
+        renderedChildren = new JSONArray();
+        renderedAlerts = java.util.Collections.emptyList();
+        if (previous != null) {
+            if (previous.getParent() instanceof ViewGroup) ((ViewGroup)previous.getParent()).removeView(previous);
+            previous.release();
+        }
+    }
+
+    @Override public void failed(GuardianWebView source) {
+        if (source == null || web != source || isFinishing() || isDestroyed()) return;
+        webUnavailable = true;
+        releaseWeb();
+        show();
+    }
+
+    @Override public void action(GuardianWebView source, Uri target) {
+        if (source != web || !showingHome || !source.binding.equals(GuardianLink.bindingId(this)) ||
+                !target.isHierarchical() || target.getHost() == null || target.getUserInfo() != null ||
+                target.getPort() != -1 || !"".equals(target.getPath()) || target.getEncodedFragment() != null) return;
+        switch (target.getHost()) {
+            case "settings":
+            case "add-child":
+                managing = true;
+                show();
+                if ("add-child".equals(target.getHost()) && invitation != null) invitation.requestFocus();
+                break;
+            case "notification-settings": settings(); break;
+            case "refresh": fetchHome(); break;
+            case "child":
+            case "alert":
+                String index = target.getQueryParameter("index");
+                if (index == null || !index.matches("[0-9]{1,7}")) return;
+                int i = Integer.parseInt(index);
+                if ("child".equals(target.getHost()) && i < renderedChildren.length()) {
+                    selectedChild = renderedChildren.optJSONObject(i).optString("id");
+                    show();
+                } else if ("alert".equals(target.getHost()) && i < renderedAlerts.size()) {
+                    RideHistory.Entry entry = renderedAlerts.get(i);
+                    startActivity(new Intent(this, AlertActivity.class).putExtra("event",entry.kind)
+                            .putExtra("lang",entry.language).putExtra("binding",source.binding));
+                }
+                break;
+            case "task-add":
+            case "task-set":
+            case "task-remove":
+                if (childIndex(selectedChild)<0) return;
+                if (!GuardianTasks.change(this,source.binding,selectedChild,target))
+                    Toast.makeText(this,R.string.home_task_error,Toast.LENGTH_SHORT).show();
+                show();
+                break;
+        }
+    }
+
+    private void showNativeHome() {
         JSONObject dashboard = GuardianHome.cached(this, GuardianLink.bindingId(this));
         if (dashboard == null) {
             addText(homeUnavailable ? R.string.home_unavailable : R.string.home_loading, 16, false, 11);
@@ -182,7 +306,7 @@ public final class MainActivity extends Screen {
                 home.profile(child);
             }
         }
-        button(R.string.refresh_home, false, 12, v -> fetchHome());
+        button(R.string.refresh_home, false, 12, v -> { webUnavailable = false; show(); fetchHome(); });
         button(R.string.manage_connection, false, 8, v -> { managing = true; show(); });
     }
 
