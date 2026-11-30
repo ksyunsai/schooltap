@@ -8,11 +8,19 @@
   const storagePrefix = (schoolId, studentId) =>
     'schooltap:local-ride-stamp:v1:' + encodeURIComponent(schoolId) + ':' + encodeURIComponent(studentId) + ':';
 
+  // Start on a full local service day so the old balance is not reduced mid-day.
+  const policyDay = '2026-12-01';
+  function serviceDay(time) {
+    const date = new Date(time);
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  }
+  const validDirection = direction => direction === 'PICKUP' || direction === 'DROPOFF';
+
   // Separate keys keep different tabs from overwriting each other's taps.
-  function recordLocal(schoolId, studentId, taggedAtMs) {
+  function recordLocal(schoolId, studentId, taggedAtMs, direction) {
     if (!schoolId || !studentId || !Number.isSafeInteger(taggedAtMs) || taggedAtMs <= 0) return false;
     try {
-      localStorage.setItem(storagePrefix(schoolId, studentId) + taggedAtMs, '1');
+      localStorage.setItem(storagePrefix(schoolId, studentId) + taggedAtMs, JSON.stringify({ direction, day: serviceDay(taggedAtMs) }));
     } catch {
       return false;
     }
@@ -21,15 +29,17 @@
   }
 
   function countTaps(times) {
-    times.sort((a, b) => a - b);
+    times.sort((a, b) => a.time - b.time);
     let last = -Infinity;
-    let total = 0;
-    for (const time of times) {
+    let previousTotal = 0;
+    const journeys = new Set();
+    for (const { time, day, direction } of times) {
       if (time - last < DUPLICATE_MS) continue;
       last = time;
-      total++;
+      if ((day || serviceDay(time)) < policyDay) previousTotal++;
+      else if (day && validDirection(direction)) journeys.add(day + ':' + direction);
     }
-    return total;
+    return previousTotal + journeys.size;
   }
 
   function localCount(prefix) {
@@ -38,7 +48,11 @@
       const key = localStorage.key(i);
       if (!key || !key.startsWith(prefix)) continue;
       const time = Number(key.slice(prefix.length));
-      if (Number.isSafeInteger(time) && time > 0) times.push(time);
+      if (Number.isSafeInteger(time) && time > 0) {
+        let entry;
+        try { entry = JSON.parse(localStorage.getItem(key)); } catch {}
+        times.push({ time, direction: entry?.direction, day: entry?.day });
+      }
     }
     return countTaps(times);
   }
@@ -50,7 +64,7 @@
     let after;
     while (isCurrent()) {
       let query = client.from('schooltap_ride_logs')
-        .select('id,tagged_at_ms,schooltap_students!inner()')
+        .select('id,tagged_at_ms,stamp_direction,stamp_day,schooltap_students!inner()')
         .eq('school_id', schoolId).eq('student_id', studentId)
         .eq('schooltap_students.school_id', schoolId).eq('schooltap_students.invite_code', inviteCode)
         .in('event_type', ['BOARD', 'ALIGHT']).like('id', 'nfc-%')
@@ -61,7 +75,7 @@
       if (error || !Array.isArray(data) || data.length > PAGE_SIZE) throw new Error('Stamp history unavailable');
       for (const row of data) {
         const time = Number(row.tagged_at_ms);
-        if (Number.isSafeInteger(time) && time > 0 && row.id === 'nfc-' + studentId + '-' + time) times.push(time);
+        if (Number.isSafeInteger(time) && time > 0 && row.id === 'nfc-' + studentId + '-' + time) times.push({ time, day: row.stamp_day, direction: row.stamp_direction });
       }
       if (data.length < PAGE_SIZE) return countTaps(times);
       after = data[data.length - 1].id;
@@ -150,9 +164,8 @@
     h('p', { className: 'mt-1 text-xs text-amber-900' },
       current?.error ? (isEn ? 'Couldn’t load stamps.' : '스탬프를 불러오지 못했어요.')
       : !current ? (isEn ? 'Loading stamps…' : '스탬프를 불러오는 중이에요.')
-      : cloudConfigured ? (isEn ? '1 stamp per boarding or drop-off tap.' : '승차·하차 태그 한 번에 1개씩 모아요.')
-      : (isEn ? 'Stamps saved on this device.' : '이 기기에 저장된 스탬프예요.')));
+      : (isEn ? 'From Dec 1: one stamp per pickup run and one per drop-off run each local day.' : '12월 1일부터 차량 현지 자정 기준 등교·하교 운행별 1개씩, 하루 최대 2개예요.')));
   }
 
-  window.SchoolTapStamps = Object.freeze({ Card, recordLocal });
+  window.SchoolTapStamps = Object.freeze({ Card, recordLocal, serviceDay });
 })();

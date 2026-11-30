@@ -41,7 +41,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="./ride-stamps.js?rev=1"></script>
+  <script src="./ride-stamps.js?rev=2"></script>
   <script src="./guardian-reader.js?rev=4"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
@@ -198,6 +198,7 @@
       stop_ko: log.stopKo || '',
       stop_en: log.stopEn || '',
       phrase_idx: Number(log.phraseIdx) || 0,
+      ...(log.stampDirection ? { stamp_direction: log.stampDirection, stamp_day: log.stampDay } : {}),
       tagged_at_ms: Number(log.tagTimeMs) || Date.now()
     });
 
@@ -918,7 +919,17 @@
         return 'PARENT_PREVIEW';
       });
       const [selectedBusRouteId, setSelectedBusRouteId] = useState('BUS-01');
-      const [runDirection, setRunDirection] = useState('DROPOFF');
+      const [directions, setDirections] = useState(() => {
+        try { return JSON.parse(localStorage.getItem('schooltap:route-directions:v1')) || {}; }
+        catch { return {}; }
+      });
+      const directionKey = JSON.stringify([schoolId, selectedBusRouteId]);
+      const runDirection = directions[directionKey] === 'PICKUP' ? 'PICKUP' : 'DROPOFF';
+      function setRunDirection(value) {
+        const updated = { ...directions, [directionKey]: value };
+        setDirections(updated);
+        try { localStorage.setItem('schooltap:route-directions:v1', JSON.stringify(updated)); } catch {}
+      }
 
       const currentBusObj = useMemo(
         () => BUS_ROUTES.find((r) => r.id === selectedBusRouteId) || BUS_ROUTES[0],
@@ -2537,6 +2548,8 @@
 
           const newLog = {
             id: `${bypassCooldown ? 'tap' : 'nfc'}-${stu.id}-${nowMs}`,
+            stampDirection: bypassCooldown ? null : runDirection,
+            stampDay: window.SchoolTapStamps.serviceDay(nowMs),
             schoolId,
             studentId: stu.id,
             studentName: isEn ? stu.nameEn : stu.nameKo,
@@ -2551,7 +2564,7 @@
           };
 
           if (!bypassCooldown && !(sbUrl && sbKey)) {
-            window.SchoolTapStamps.recordLocal(schoolId, stu.id, nowMs);
+            window.SchoolTapStamps.recordLocal(schoolId, stu.id, nowMs, runDirection);
           }
           setLogs((prev) => [newLog, ...prev]);
           insertRideLogToDb(newLog);
@@ -2588,6 +2601,7 @@
         [
           capturingUidForEdit,
           capturingUidForOffice,
+          runDirection,
           students,
           soundMuted,
           isEn,
