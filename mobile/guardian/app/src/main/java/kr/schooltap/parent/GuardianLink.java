@@ -117,8 +117,7 @@ final class GuardianLink {
                 if (configured() && !binding.isEmpty() && binding.equals(bindingId(ctx))) {
                     String secret = deviceSecret(prefs(ctx), false);
                     if (secret != null) {
-                        JSONObject body = new JSONObject().put("action", "dashboard").put("deviceSecret", secret);
-                        JSONObject data = post(DEVICE_ENDPOINT, body, 1024 * 1024);
+                        JSONObject data = dashboard(secret, false);
                         if (GuardianHome.valid(data)) dashboard = data;
                     }
                 }
@@ -138,6 +137,27 @@ final class GuardianLink {
                 done.complete(result);
             });
         });
+    }
+
+    /** Called on the FCM worker thread. A just-paired phone may not have opened its home yet. */
+    static String alertChildName(Context ctx, String binding, String reference) {
+        if (reference == null || !reference.matches("[0-9a-f]{64}") || !binding.equals(bindingId(ctx))) return "";
+        JSONObject cached = GuardianHome.cached(ctx, binding);
+        String name = nameInDashboard(cached, binding, reference);
+        long age = System.currentTimeMillis() - GuardianHome.received(ctx);
+        if (!configured() || (!name.isEmpty() && age >= 0 && age < TimeUnit.DAYS.toMillis(1))) return name;
+        try {
+            String secret = deviceSecret(prefs(ctx), false);
+            if (secret != null) return nameInDashboard(dashboard(secret, true), binding, reference);
+        } catch (HttpFailure failure) {
+            if (failure.status == 403) return "";
+        } catch (Exception unavailable) { /* Offline: use only a previously matched profile. */ }
+        return name;
+    }
+
+    private static String nameInDashboard(JSONObject data, String binding, String reference) {
+        JSONObject child = data == null ? null : GuardianHome.childForReference(data.optJSONArray("children"), binding, reference);
+        return child == null ? "" : child.optString("name", "").trim();
     }
 
     static void setStop(Context context, String binding, String childId, Double lat, Double lon, String label, Callback done) {
@@ -269,20 +289,25 @@ final class GuardianLink {
         boolean transientError() { return status == 408 || status == 429 || status >= 500; }
     }
     private static JSONObject post(String endpoint, JSONObject payload) throws Exception {
-        return post(endpoint, payload, 2048);
+        return post(endpoint, payload, 2048, false);
     }
 
-    private static JSONObject post(String endpoint, JSONObject payload, int limit) throws Exception {
+    private static JSONObject dashboard(String secret, boolean notificationLookup) throws Exception {
+        JSONObject body = new JSONObject().put("action", "dashboard").put("deviceSecret", secret);
+        return post(DEVICE_ENDPOINT, body, 1024 * 1024, notificationLookup);
+    }
+
+    private static JSONObject post(String endpoint, JSONObject payload, int limit, boolean notificationLookup) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(endpoint).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
+            connection.setConnectTimeout(notificationLookup ? 1500 : 10000);
+            connection.setReadTimeout(notificationLookup ? 2000 : 15000);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setUseCaches(false);
             connection.setRequestProperty("Content-Type", "application/json");
-            if ("dashboard".equals(payload.optString("action"))) {
+            if (!notificationLookup && "dashboard".equals(payload.optString("action"))) {
                 connection.setRequestProperty("X-SchoolTap-GPS", "1");
             }
             byte[] data = payload.toString().getBytes(StandardCharsets.UTF_8);

@@ -65,6 +65,26 @@ final class GuardianHome {
         } catch (JSONException unreadable) { return null; }
     }
 
+    /** The push reference is scoped to this installation, even for guardians of the same child. */
+    static JSONObject childForReference(JSONArray children, String binding, String reference) {
+        if (children == null || binding.isEmpty() || reference == null || !reference.matches("[0-9a-f]{64}")) return null;
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            String prefix = binding.toLowerCase(java.util.Locale.ROOT) + ":";
+            for (int i = 0; i < children.length(); i++) {
+                JSONObject child = children.optJSONObject(i);
+                if (child == null || child.optString("id").isEmpty()) continue;
+                byte[] bytes = digest.digest((prefix + child.optString("id")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : bytes) {
+                    hex.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
+                }
+                if (reference.contentEquals(hex)) return child;
+            }
+        } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IllegalStateException(unavailable); }
+        return null;
+    }
+
     static long received(Context ctx) { return prefs(ctx).getLong("received", 0); }
     static void clear(Context ctx) {
         prefs(ctx).edit().clear().apply();

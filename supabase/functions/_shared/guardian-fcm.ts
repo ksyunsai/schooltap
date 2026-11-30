@@ -56,13 +56,14 @@ export function createGuardianFcm(rawAccount: string, http: typeof fetch = fetch
     return pending;
   }
 
-  return async function send(target: GuardianTarget, event: RideEvent, eventId: string, ttl: number): Promise<Delivery> {
+  return async function send(target: GuardianTarget, event: RideEvent, eventId: string, ttl: number, childRef?: string): Promise<Delivery> {
     const url = 'https://fcm.googleapis.com/v1/projects/' + account.project_id + '/messages:send';
     // Every accepted data message causes a visible ride notification on a linked device.
     const body = JSON.stringify({ message: {
       token: target.token,
       android: { priority: 'HIGH', ttl: Math.max(0, Math.floor(ttl)) + 's', restricted_package_name: 'kr.schooltap.parent' },
-      data: { v: '1', event, event_id: eventId, lang: target.lang, binding_id: target.binding_id }
+      data: { v: '1', event, event_id: eventId, lang: target.lang, binding_id: target.binding_id,
+        ...(childRef && /^[0-9a-f]{64}$/.test(childRef) ? { child_ref: childRef } : {}) }
     } });
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await getAccess();

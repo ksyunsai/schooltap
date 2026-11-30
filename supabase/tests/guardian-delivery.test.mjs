@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { createGuardianFcm } from '../functions/_shared/guardian-fcm.ts';
 import { createGuardianDispatcher, rideTtl } from '../functions/_shared/guardian-dispatch.ts';
 
 const now = 1710000000000;
 const target = { token: 'mock-device-token', binding_id: '29aa1e50-f56c-41aa-b3bf-672196b9edc2', lang: 'en' };
+const otherBinding = '58bfaa25-7bf1-4558-abf7-5015c5a417f0';
 const ride = { id: 'nfc-test-child-' + now, tagged_at_ms: now, school_id: 'TEST', student_id: 'test-child',
   vehicle_id: 'BUS-1', event_type: 'BOARD', auto_gps: false };
 
@@ -31,10 +32,10 @@ test('only authenticated stored events reach linked recipients; replays keep opa
     }
     if (url.pathname.endsWith('/schooltap_guardian_push_targets')) {
       assert.deepEqual(JSON.parse(opts.body), { p_school_id: 'TEST', p_student_id: 'test-child' });
-      return Response.json([target, { ...target, token: 'gone' }]);
+      return Response.json([target, { ...target, binding_id: otherBinding, token: 'gone' }]);
     }
     assert.equal(url.pathname, '/rest/v1/rpc/schooltap_guardian_drop_token');
-    assert.deepEqual(JSON.parse(opts.body), { p_device_id: target.binding_id, p_token: 'gone' });
+    assert.deepEqual(JSON.parse(opts.body), { p_device_id: otherBinding, p_token: 'gone' });
     return new Response(null, { status: 204 });
   };
   const handle = createGuardianDispatcher({ projectUrl: 'https://example.invalid', serviceKey: 'mock', dispatchSecret: secret,
@@ -46,10 +47,14 @@ test('only authenticated stored events reach linked recipients; replays keep opa
   assert.equal((await handle(request(secret, { expected_vehicle_id: 'OTHER' }))).status, 404);
   assert.equal(sent.length, 0);
   for (let i = 0; i < 2; i++) {
-    assert.deepEqual(await (await handle(request(secret, { expected_vehicle_id: 'BUS-1' }))).json(), { sent: 1, expired_tokens: 1 });
+    assert.deepEqual(await (await handle(request(secret, { expected_vehicle_id: 'BUS-1', student_id: 'wrong-child' }))).json(), { sent: 1, expired_tokens: 1 });
   }
   assert.match(sent[0][2], /^[0-9a-f]{64}$/);
   assert.equal(sent[0][2], sent[2][2]);
+  for (const [recipient, , , , reference] of sent) {
+    assert.equal(reference, createHash('sha256').update(recipient.binding_id + ':' + ride.student_id).digest('hex'));
+  }
+  assert.notEqual(sent[0][4], sent[1][4]);
 });
 
 test('signs scoped OAuth assertions and uses only bounded, native data in FCM; distinguishes stale tokens and transient failures', async () => {
@@ -70,7 +75,7 @@ test('signs scoped OAuth assertions and uses only bounded, native data in FCM; d
     }
     assert.equal(input, 'https://fcm.googleapis.com/v1/projects/mock-school/messages:send');
     const { message } = JSON.parse(options.body);
-    assert.deepEqual(message.data, { v: '1', event: 'BOARD', event_id: 'a'.repeat(64), lang: 'en', binding_id: target.binding_id });
+    assert.deepEqual(message.data, { v: '1', event: 'BOARD', event_id: 'a'.repeat(64), lang: 'en', binding_id: target.binding_id, child_ref: 'b'.repeat(64) });
     assert.equal(message.notification, undefined);
     assert.equal(message.android.restricted_package_name, 'kr.schooltap.parent');
     assert.equal(message.android.ttl, '900s');
@@ -81,7 +86,7 @@ test('signs scoped OAuth assertions and uses only bounded, native data in FCM; d
   };
   const send = createGuardianFcm(JSON.stringify(account), http, () => now);
   for (const expected of ['sent', 'retry', 'rejected', 'unregistered']) {
-    assert.equal(await send(target, 'BOARD', 'a'.repeat(64), 900), expected);
+    assert.equal(await send(target, 'BOARD', 'a'.repeat(64), 900, 'b'.repeat(64)), expected);
   }
   assert.equal(oauth, 2);
 });

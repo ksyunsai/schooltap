@@ -15,12 +15,19 @@ final class RideHistory {
         final String kind;
         final long received;
         final String language;
+        final String childName;
 
-        Entry(String eventId, String kind, long received, String language) {
+        Entry(String eventId, String kind, long received, String language, String childName) {
             this.eventId = eventId;
             this.kind = kind;
             this.received = received;
             this.language = language;
+            this.childName = childName;
+        }
+
+        String title(Context context) {
+            String label = RideAlerts.localized(context, language).getString(RideAlerts.copy(kind)[0]);
+            return childName.isEmpty() ? label : childName + " · " + label;
         }
     }
 
@@ -43,7 +50,8 @@ final class RideHistory {
                 String kind = row.optString(1);
                 long received = row.optLong(2);
                 if (received >= cutoff && RideAlerts.copy(kind) != null && !RideAlerts.SAMPLE.equals(kind))
-                    result.add(new Entry(row.getString(0), kind, received, row.optString(3, RideAlerts.appLanguage(context))));
+                    result.add(new Entry(row.getString(0), kind, received, row.optString(3, RideAlerts.appLanguage(context)),
+                            row.optString(4, "")));
             }
         } catch (JSONException invalid) {
             // Ignore incomplete entries left by an interrupted or older local build.
@@ -51,19 +59,20 @@ final class RideHistory {
         return result;
     }
 
-    static synchronized void record(Context context, String binding, String eventId, String kind, long now, String language) {
+    static synchronized void record(Context context, String binding, String eventId, String kind, long now, String language, String childName) {
         if (!binding.equals(GuardianLink.bindingId(context))) return;
         List<Entry> existing = recent(context);
         for (Entry entry : existing) if (entry.eventId.equals(eventId)) return;
-        JSONArray rows = new JSONArray().put(new JSONArray().put(eventId).put(kind).put(now).put(language));
+        JSONArray rows = new JSONArray().put(new JSONArray().put(eventId).put(kind).put(now).put(language).put(childName));
         for (Entry entry : existing) {
             if (rows.length() >= 20) break;
-            rows.put(new JSONArray().put(entry.eventId).put(entry.kind).put(entry.received).put(entry.language));
+            rows.put(new JSONArray().put(entry.eventId).put(entry.kind).put(entry.received).put(entry.language).put(entry.childName));
         }
         prefs(context).edit().clear().putString(binding, rows.toString()).apply();
     }
 
     static synchronized void clear(Context context) {
         prefs(context).edit().clear().apply();
+        context.getSystemService(android.app.NotificationManager.class).cancelAll();
     }
 }

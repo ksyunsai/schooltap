@@ -3,6 +3,7 @@ package kr.schooltap.parent.qa;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.Instrumentation;
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -122,7 +123,7 @@ public final class NotificationProbe extends Instrumentation {
         child.put("gps",new JSONObject().put("state","PASSED").put("active",false)
                 .put("passed_at",received).put("stop",new JSONObject().put("lat",37.5).put("lon",127.1)
                         .put("label","Juniper Gate").put("source","guardian")));
-        JSONObject sibling = new JSONObject().put("id", "STU-second-fixture").put("name", "Jo Probe")
+        JSONObject sibling = new JSONObject().put("id", "STU-second-fixture").put("name", "이소이")
                 .put("school_name", "Juniper Academy").put("stop", "River Gate").put("vehicle_name", "Bus 2")
                 .put("vehicle_id", "BUS-02").put("status", "NO_RECORD").put("stamps", 0).put("rides", new JSONArray());
         JSONObject data = new JSONObject().put("ok", true).put("children", new JSONArray().put(child).put(sibling));
@@ -160,7 +161,7 @@ public final class NotificationProbe extends Instrumentation {
             clickWeb(reopened, ".task-add");
             awaitWeb(reopened, "document.querySelector('.task-row')?.innerText.includes('Bring a uniform')", "saved checklist item");
             clickWeb(reopened, "[data-action=child][data-index='1']");
-            awaitWeb(reopened, "document.querySelector('#profile-name')?.textContent.includes('Jo Probe')"
+            awaitWeb(reopened, "document.querySelector('#profile-name')?.textContent.includes('이소이')"
                     + " && document.body.innerText.includes('River Gate') && !document.body.innerText.includes('Juniper Gate')"
                     + " && /0/.test(document.querySelector('#stamp-count')?.textContent)"
                     + " && !document.querySelector('[data-ride-index]')", "sibling with no rides");
@@ -172,14 +173,69 @@ public final class NotificationProbe extends Instrumentation {
             clickWeb(reopened, "[data-action=settings]");
             pressNative(reopened, target.getString(resource(target, owner, "back_home")));
             awaitWeb(reopened, firstChild, "web home after returning from native settings");
+            verifyNamedAlerts(target, owner, binding);
             SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
             runOnMainSync(() -> prefs.edit().putString("binding", "4b27fb62-27a8-41de-b986-a00000000002").commit());
             awaitWeb(reopened, "!!document.querySelector('#home[data-phase]')"
-                    + " && !document.body.innerText.includes('Ari Probe') && !document.body.innerText.includes('Jo Probe')"
+                    + " && !document.body.innerText.includes('Ari Probe') && !document.body.innerText.includes('이소이')"
                     + " && !document.querySelector('[data-ride-index]')", "previous family's data cleared");
         } finally {
             runOnMainSync(reopened::finish);
         }
+    }
+
+    private void verifyNamedAlerts(Context target, String owner, String binding) throws Exception {
+        // The first profile is selected. The boarding tap belongs to the second child.
+        String first = "268aacbc2d49ebc122e70e2ef1e1db7523af944aa83b0a616f2344edbf640360";
+        String second = "07968cebd884d559c80aec5a391db10e2ed9563ac15a8e04582c1a81fe8c60ea";
+        java.lang.reflect.Method receive = Class.forName(owner + ".RideAlerts", true, target.getClassLoader())
+                .getDeclaredMethod("receive", Context.class, java.util.Map.class);
+        receive.setAccessible(true);
+        java.util.Map<String, String> data = new java.util.HashMap<>();
+        data.put("v", "1");
+        data.put("binding_id", binding);
+        data.put("event", "BOARD");
+        data.put("lang", "ko");
+        data.put("child_ref", second);
+        String board = java.util.UUID.randomUUID().toString().replace("-", "");
+        board += board;
+        data.put("event_id", board);
+        receive.invoke(null, target, data);
+        checkNotice(target, board, "이소이 어린이 승차하였습니다.");
+        data.put("child_ref", first);
+        receive.invoke(null, target, data);
+        checkNotice(target, board, "이소이 어린이 승차하였습니다.");
+
+        String alight = java.util.UUID.randomUUID().toString().replace("-", "");
+        alight += alight;
+        data.put("event_id", alight);
+        data.put("event", "ALIGHT");
+        data.put("lang", "en");
+        receive.invoke(null, target, data);
+        checkNotice(target, alight, "Ari Probe got off the bus.");
+        NotificationManager manager = target.getSystemService(NotificationManager.class);
+        manager.cancel(board, 1);
+        manager.cancel(alight, 1);
+    }
+
+    private void checkNotice(Context target, String tag, String expected) {
+        NotificationManager manager = target.getSystemService(NotificationManager.class);
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        do {
+            for (StatusBarNotification alert : manager.getActiveNotifications()) {
+                if (!tag.equals(alert.getTag())) continue;
+                Notification notice = alert.getNotification();
+                if (!expected.contentEquals(notice.extras.getCharSequence(Notification.EXTRA_TEXT, "")) ||
+                        !expected.contentEquals(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT, "")))
+                    throw new AssertionError("Incorrect registered name or language in notification");
+                if (notice.publicVersion == null || notice.visibility != Notification.VISIBILITY_PRIVATE ||
+                        notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT, "").toString().contains(expected.split(" ")[0]))
+                    throw new AssertionError("Public notification contains private ride information");
+                return;
+            }
+            SystemClock.sleep(80);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Named ride notification did not reach the notification manager");
     }
 
     private static WebView findWeb(View view) {

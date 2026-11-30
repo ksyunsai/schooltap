@@ -90,17 +90,6 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         intent.setAction(null);
     }
 
-    private static String childRef(String binding, String childId) {
-        try {
-            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256").digest(
-                    (binding.toLowerCase(java.util.Locale.ROOT) + ":" + childId)
-                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder value = new StringBuilder(64);
-            for (byte b : bytes) value.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-            return value.toString();
-        } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IllegalStateException(unavailable); }
-    }
-
     @Override protected void onStart() {
         super.onStart();
         started = true;
@@ -248,11 +237,9 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         if (childIndex(selectedChild) < 0)
             selectedChild = renderedChildren.length() == 0 ? "" : renderedChildren.optJSONObject(0).optString("id");
         if (binding.equals(approachBinding) && renderedChildren.length() > 0) {
-            boolean matched = approachChildRef.isEmpty();
-            for (int i=0; i<renderedChildren.length(); i++) {
-                String id = renderedChildren.optJSONObject(i).optString("id");
-                if (childRef(binding,id).equals(approachChildRef)) { selectedChild=id; matched=true; break; }
-            }
+            JSONObject child = GuardianHome.childForReference(renderedChildren, binding, approachChildRef);
+            if (child != null) selectedChild = child.optString("id");
+            boolean matched = approachChildRef.isEmpty() || child != null;
             if (matched) busNavigation++;
             if (matched || liveDashboard!=null) { approachBinding=""; approachChildRef=""; }
         }
@@ -260,8 +247,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         JSONArray alerts = new JSONArray();
         try {
             for (RideHistory.Entry entry : renderedAlerts) {
-                int[] copy = RideAlerts.copy(entry.kind);
-                alerts.put(new JSONObject().put("title",RideAlerts.localized(this,entry.language).getString(copy[0]))
+                alerts.put(new JSONObject().put("title",entry.title(this))
                         .put("received",entry.received));
             }
             String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable || liveDashboard==null ? "offline" : "ready");
@@ -338,7 +324,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
                 } else if ("alert".equals(target.getHost()) && i < renderedAlerts.size()) {
                     RideHistory.Entry entry = renderedAlerts.get(i);
                     startActivity(new Intent(this, AlertActivity.class).putExtra("event",entry.kind)
-                            .putExtra("lang",entry.language).putExtra("binding",source.binding));
+                            .putExtra("lang",entry.language).putExtra("binding",source.binding).putExtra("child_name",entry.childName));
                 }
                 break;
             case "task-add":
@@ -443,9 +429,10 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             int[] copy = RideAlerts.copy(entry.kind);
             String binding = GuardianLink.bindingId(this);
             Button summary = button(copy[0], false, 10, view -> startActivity(new Intent(this, AlertActivity.class)
-                    .putExtra("event", entry.kind).putExtra("lang", entry.language).putExtra("binding", binding)));
+                    .putExtra("event", entry.kind).putExtra("lang", entry.language).putExtra("binding", binding)
+                    .putExtra("child_name", entry.childName)));
             java.util.Date received = new java.util.Date(entry.received);
-            summary.setText(getString(R.string.history_row, RideAlerts.localized(this, entry.language).getString(copy[0]), date.format(received), time.format(received)));
+            summary.setText(getString(R.string.history_row, entry.title(this), date.format(received), time.format(received)));
         }
     }
 

@@ -24,7 +24,7 @@ export function rideTtl(ride: RideRow, now: number) {
   return Math.max(0, lifetimeSeconds - Math.max(0, Math.ceil((now - ride.tagged_at_ms) / 1000)));
 }
 
-type Sender = (target: GuardianTarget, kind: RideEvent, eventId: string, ttl: number) => Promise<string>;
+type Sender = (target: GuardianTarget, kind: RideEvent, eventId: string, ttl: number, childRef: string) => Promise<string>;
 type Config = { projectUrl: string; serviceKey: string; dispatchSecret: string; send: Sender };
 
 export function createGuardianDispatcher({ projectUrl, serviceKey, dispatchSecret, send }: Config, http: typeof fetch = fetch, now = Date.now) {
@@ -80,7 +80,10 @@ export function createGuardianDispatcher({ projectUrl, serviceKey, dispatchSecre
         }
         const remainingTtl = rideTtl(ride, now());
         if (!remainingTtl) break;
-        const outcome = await send(target, ride.event_type, eventId, remainingTtl);
+        // Match the GPS alert protocol. The guardian resolves this reference against its own profiles.
+        const childRef = asHex(await crypto.subtle.digest('SHA-256',
+          encoder.encode(target.binding_id.toLowerCase() + ':' + ride.student_id)));
+        const outcome = await send(target, ride.event_type, eventId, remainingTtl, childRef);
         if (outcome === 'sent') sent++;
         else if (outcome === 'unregistered') {
           await callDb('rpc/schooltap_guardian_drop_token', { p_device_id: target.binding_id, p_token: target.token });

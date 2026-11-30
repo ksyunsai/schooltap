@@ -18,7 +18,7 @@ public final class AlertActivity extends Screen {
         Context strings = RideAlerts.localized(this, getIntent().getStringExtra("lang"));
         screen(copy[0]);
         ((android.widget.TextView) findViewById(R.id.notice_title)).setText(strings.getText(copy[0]));
-        addText(copy[1], 18, false, 14).setText(strings.getText(copy[1]));
+        addText(copy[1], 18, false, 14).setText(RideAlerts.body(strings, copy, getIntent().getStringExtra("child_name")));
         button(R.string.back_to_alerts, true, 28, view -> home());
     }
 

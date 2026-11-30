@@ -55,17 +55,22 @@ final class RideAlerts {
     static int[] copy(String kind) {
         if (kind == null) return null;
         switch (kind) {
-            case "BOARD": return new int[]{R.string.event_board_title, R.string.event_board_body};
-            case "ALIGHT": return new int[]{R.string.event_alight_title, R.string.event_alight_body};
-            case "APPROACHING_10M": return new int[]{R.string.event_approach_title, R.string.event_approach_body};
-            case "NO_ALIGHT_1H": return new int[]{R.string.event_check_title, R.string.event_check_body};
+            case "BOARD": return new int[]{R.string.event_board_title, R.string.event_board_body, R.string.event_board_named};
+            case "ALIGHT": return new int[]{R.string.event_alight_title, R.string.event_alight_body, R.string.event_alight_named};
+            case "APPROACHING_10M": return new int[]{R.string.event_approach_title, R.string.event_approach_body, R.string.event_approach_named};
+            case "NO_ALIGHT_1H": return new int[]{R.string.event_check_title, R.string.event_check_body, R.string.event_check_named};
             case SAMPLE: return new int[]{R.string.test_title, R.string.test_body};
             default: return null;
         }
     }
 
+    static String body(Context strings, int[] copy, String childName) {
+        return copy.length > 2 && childName != null && !childName.isEmpty()
+                ? strings.getString(copy[2], childName) : strings.getString(copy[1]);
+    }
+
     static boolean sample(Context context) {
-        return post(context, SAMPLE, "sample", appLanguage(context), "", null);
+        return post(context, SAMPLE, "sample", appLanguage(context), "", null, "");
     }
 
     static synchronized void receive(Context context, Map<String, String> data) {
@@ -73,7 +78,7 @@ final class RideAlerts {
         String kind = data.get("event");
         String eventId = data.get("event_id");
         String language = data.get("lang");
-        if (!GuardianLink.configured() || !"1".equals(data.get("v"))
+        if (!"1".equals(data.get("v"))
                 || binding == null || binding.isEmpty() || !binding.equals(GuardianLink.bindingId(context))
                 || eventId == null || !eventId.matches("[0-9a-f]{64}") || SAMPLE.equals(kind) || copy(kind) == null
                 || !("ko".equals(language) || "en".equals(language))) return;
@@ -84,8 +89,11 @@ final class RideAlerts {
         long now = System.currentTimeMillis();
         long cutoff = now - 24L * 60 * 60 * 1000;
         if (receipts.getLong(receipt, 0) >= cutoff) return;
-        RideHistory.record(context, binding, eventId, kind, now, language);
-        if (post(context, kind, eventId, language, binding, data.get("child_ref"))) {
+        String reference = data.get("child_ref");
+        String childName = GuardianLink.alertChildName(context, binding, reference);
+        if (!binding.equals(GuardianLink.bindingId(context))) return;
+        RideHistory.record(context, binding, eventId, kind, now, language, childName);
+        if (post(context, kind, eventId, language, binding, reference, childName)) {
             SharedPreferences.Editor update = receipts.edit();
             for (Map.Entry<String, ?> saved : receipts.getAll().entrySet()) {
                 if (saved.getValue() instanceof Long && (Long) saved.getValue() < cutoff) update.remove(saved.getKey());
@@ -94,7 +102,7 @@ final class RideAlerts {
         }
     }
 
-    private static boolean post(Context context, String kind, String eventId, String language, String binding, String childRef) {
+    private static boolean post(Context context, String kind, String eventId, String language, String binding, String childRef, String childName) {
         createChannel(context);
         if (!enabled(context)) return false;
         Context strings = localized(context, language);
@@ -107,19 +115,25 @@ final class RideAlerts {
             detail.setClass(context,MainActivity.class).setAction("kr.schooltap.parent.OPEN_BUS")
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             if (childRef != null && childRef.matches("[0-9a-f]{64}")) detail.putExtra("child_ref", childRef);
-        }
+        } else detail.putExtra("child_name", childName);
         PendingIntent open = PendingIntent.getActivity(context, 0, detail,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification publicView = builder(context).setContentTitle(context.getString(R.string.app_name))
                 .setContentText(strings.getString(R.string.public_notification)).build();
+        String message = body(strings, content, childName);
         Notification notice = builder(context)
                 .setContentTitle(strings.getString(content[0]))
-                .setContentText(strings.getString(content[1]))
-                .setStyle(new Notification.BigTextStyle().bigText(strings.getString(content[1])))
+                .setContentText(message)
+                .setStyle(new Notification.BigTextStyle().bigText(message))
                 .setContentIntent(open).setOnlyAlertOnce(!SAMPLE.equals(kind)).setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicView).build();
         try {
-            manager(context).notify(eventId, 1, notice);
+            NotificationManager manager = manager(context);
+            manager.notify(eventId, 1, notice);
+            if (!SAMPLE.equals(kind) && !binding.equals(GuardianLink.bindingId(context))) {
+                manager.cancel(eventId, 1);
+                return false;
+            }
             return true;
         } catch (SecurityException denied) {
             return false;

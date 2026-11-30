@@ -5,7 +5,7 @@ import com.google.firebase.messaging.RemoteMessage;
 
 public final class RideMessagingService extends FirebaseMessagingService {
     @Override public void onMessageReceived(RemoteMessage message) {
-        RideAlerts.receive(this, message.getData());
+        if (GuardianLink.configured()) RideAlerts.receive(this, message.getData());
     }
 
     @Override public void onNewToken(String token) {
