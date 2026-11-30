@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://vhwdxgpnubmieytjuaaw.supabase.co; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>스쿨탭 본사 관리</title>
   <link rel="stylesheet" href="./styles.css">
-  <script defer src="./app.js"></script>
+  <script defer src="./app.js?v=2"></script>
 </head>
 <body>
   <header class="top"><div class="top-inner">
@@ -26,10 +26,11 @@
         <button class="primary full" id="login-submit" type="submit">로그인</button>
       </form>
       <button type="button" id="switch-login" class="quiet full">대표 계정 처음 연결</button>
+      <button type="button" id="resume-email" class="quiet full" hidden>메일 인증 이어가기</button>
       <button type="button" id="existing-email" class="quiet full" hidden>기존 계정으로 인증 메일 받기</button>
       <form id="verify-form" hidden>
-        <label for="email-proof">메일에 표시된 인증번호 또는 확인 링크</label>
-        <input id="email-proof" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="2048">
+        <label for="email-proof">인증번호 또는 확인 주소</label>
+        <input id="email-proof" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="2048" required>
         <button class="primary full" type="submit">이메일 확인</button>
         <button id="send-email-again" class="quiet full" type="button">새 인증 메일 받기</button>
       </form>

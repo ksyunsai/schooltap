@@ -268,6 +268,7 @@ function setLoginMode(first) {
   byId("login-form").hidden = false;
   byId("verify-form").hidden = true;
   byId("existing-email").hidden = !first;
+  byId("resume-email").hidden = !pendingMail();
   byId("switch-login").textContent = first ? "로그인으로 돌아가기" : "대표 계정 처음 연결";
   byId("login-title").textContent = first ? "대표 계정 처음 연결" : "본사 운영자 로그인";
   byId("login-help").textContent = first ? "본사에서 승인한 이메일과 사용할 비밀번호를 입력하고 이메일을 확인하세요." : "등록된 운영자 계정으로 학원과 원장님 연결 권한을 관리하세요.";
@@ -283,9 +284,10 @@ function showVerification(email, type) {
   mailAddress = email;
   mailType = type;
   byId("login-title").textContent = "이메일 본인 확인";
-  byId("login-help").textContent = "메일이 도착하면 같은 브라우저에서 확인 링크를 여세요. 또는 메일의 인증번호나 열기 전 확인 링크를 아래에 붙여 넣으세요.";
+  byId("login-help").textContent = "메일의 확인 링크를 여세요. localhost:3000 연결 오류가 뜨면 그 탭의 주소를 통째로 복사해 여기에 붙여 넣으세요. 메일의 인증번호나 열지 않은 확인 링크도 사용할 수 있습니다.";
   byId("login-form").hidden = true;
   byId("existing-email").hidden = true;
+  byId("resume-email").hidden = true;
   byId("verify-form").hidden = false;
   byId("switch-login").textContent = "로그인으로 돌아가기";
   byId("password").value = "";
@@ -309,7 +311,9 @@ async function openWorkspace(data) {
 function pendingMail() {
   try {
     const record = JSON.parse(localStorage.getItem(verificationKey));
-    if (record && Date.now() < record.until) return record;
+    if (record && Number.isFinite(record.until) && Date.now() < record.until &&
+        typeof record.email === "string" && record.email.length > 0 &&
+        ["signup", "email"].includes(record.type) && /^[a-f0-9]{72}$/.test(record.verifier)) return record;
     localStorage.removeItem(verificationKey);
   } catch { /* Typed verification also works with browser storage disabled. */ }
   return null;
@@ -352,6 +356,28 @@ function verificationBody(raw) {
   return null;
 }
 
+function loopbackCode(raw) {
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  const code = url.searchParams.get("code");
+  if (url.origin !== "http://localhost:3000" || url.pathname !== "/" ||
+      url.username || url.password || url.hash || url.searchParams.size !== 1 ||
+      !code || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(code)) return null;
+  return code;
+}
+
+async function exchangeMailCode(code) {
+  const pending = pendingMail();
+  if (!pending || (mailAddress && pending.email !== mailAddress)) {
+    setLoginMode(true);
+    notice("login-message", "같은 브라우저에서 요청한 인증 정보가 없습니다. 이메일을 입력한 뒤 ‘기존 계정으로 인증 메일 받기’를 눌러 주세요.", true);
+    return;
+  }
+  showVerification(pending.email, pending.type);
+  const data = await request("/auth/v1/token?grant_type=pkce", {auth_code: code, code_verifier: pending.verifier});
+  await finishMail(data, pending.email);
+}
+
 async function finishMail(data, email) {
   if (!email || data?.user?.email?.toLowerCase() !== email.toLowerCase()) throw new RequestError(400, "invalid");
   clearMail();
@@ -365,10 +391,21 @@ async function finishMail(data, email) {
 }
 
 byId("switch-login").addEventListener("click", () => {
-  clearMail();
   setLoginMode(!firstLogin);
   notice("login-message");
   byId("email").focus();
+});
+
+byId("resume-email").addEventListener("click", () => {
+  const pending = pendingMail();
+  if (!pending) {
+    setLoginMode(true);
+    notice("login-message", "인증 요청 시간이 지났습니다. 이메일을 입력하고 기존 계정으로 새 인증 메일을 받아 주세요.", true);
+    return;
+  }
+  showVerification(pending.email, pending.type);
+  notice("login-message");
+  byId("email-proof").focus();
 });
 
 byId("existing-email").addEventListener("click", () => {
@@ -378,11 +415,15 @@ byId("existing-email").addEventListener("click", () => {
 byId("send-email-again").addEventListener("click", () => run(() => requestMail(mailAddress, null)));
 byId("verify-form").addEventListener("submit", event => {
   event.preventDefault();
-  const body = verificationBody(byId("email-proof").value.trim());
-  if (!body) { notice("login-message", "메일에 적힌 숫자 또는 스쿨탭의 원본 인증 링크 전체를 입력해 주세요.", true); return; }
+  const raw = byId("email-proof").value.trim();
+  const code = loopbackCode(raw);
+  const body = code ? null : verificationBody(raw);
+  if (!code && !body) { notice("login-message", "메일의 인증번호·원본 인증 링크 전체 또는 localhost:3000 오류 탭의 주소 전체를 입력해 주세요.", true); return; }
+  byId("email-proof").value = "";
   run(async () => {
     notice("login-message");
     try {
+      if (code) { await exchangeMailCode(code); return; }
       const data = await request("/auth/v1/verify", body);
       await finishMail(data, mailAddress);
     } catch (error) {
@@ -518,14 +559,22 @@ setInterval(() => {
 }, 1000);
 
 window.addEventListener("pagehide", () => { pageGeneration++; lock(); });
-if (callback) run(async () => {
+function resumeVerification() {
   const pending = pendingMail();
-  if (!pending || !/^[a-zA-Z0-9_-]{16,160}$/.test(callback)) {
-    setLoginMode(true);
-    notice("login-message", "메일을 요청한 브라우저에서 링크를 열거나 기존 계정으로 새 인증 메일을 받아 주세요.", true);
-    return;
+  if (pending) {
+    byId("email").value = pending.email;
+    showVerification(pending.email, pending.type);
   }
-  showVerification(pending.email, pending.type);
-  const data = await request("/auth/v1/token?grant_type=pkce", {auth_code: callback, code_verifier: pending.verifier});
-  await finishMail(data, pending.email);
-});
+}
+window.addEventListener("pageshow", event => { if (event.persisted) resumeVerification(); });
+if (callback && /^[a-zA-Z0-9_-]{16,160}$/.test(callback)) {
+  run(async () => {
+    try { await exchangeMailCode(callback); }
+    catch (error) {
+      notice("login-message", [400,401,403].includes(error.status)
+        ? "이 주소의 인증 시간이 지났거나 이미 사용됐습니다. 새 인증 메일을 받아 주세요." : friendly(error), true);
+    }
+  });
+} else {
+  resumeVerification();
+}
