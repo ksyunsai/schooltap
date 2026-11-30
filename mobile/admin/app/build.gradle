@@ -8,6 +8,7 @@ android {
         applicationId 'kr.schooltap.admin'
         minSdk 24
         targetSdk 36
+        testInstrumentationRunner 'kr.schooltap.admin.DashboardSmoke'
         versionCode 6
         versionName '0.4.0-pilot'
     }

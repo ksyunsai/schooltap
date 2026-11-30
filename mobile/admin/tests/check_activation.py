@@ -27,7 +27,12 @@ def find_control(predicate):
             if node.get('package') == PACKAGE and predicate(node):
                 return node
         time.sleep(0.4)
-    raise AssertionError('Expected control was not visible in the admin app')
+    visible = [(node.get('package'), node.get('text'), node.get('content-desc'))
+               for node in root.iter('node') if node.get('text') or node.get('content-desc')]
+    focus = [line.strip() for line in adb('shell', 'dumpsys', 'window').splitlines()
+             if 'mCurrentFocus' in line or 'mFocusedApp' in line]
+    crash_log = adb('logcat', '-b', 'crash', '-d', '-t', '45')
+    raise AssertionError(f'Expected control missing. Focus={focus} UI={visible} Crash={crash_log}')
 
 
 def tap(node):
@@ -41,8 +46,12 @@ def main():
     apk, = Path('mobile/admin').rglob('outputs/apk/debug/*.apk')
     installed = adb('install', str(apk))
     assert 'Success' in installed, installed
+    test_apk, = Path('mobile/admin').rglob('outputs/apk/androidTest/debug/*.apk')
+    assert 'Success' in adb('install', '-t', str(test_apk))
     adb('shell', 'cmd', 'connectivity', 'airplane-mode', 'enable')
     adb('shell', 'svc', 'wifi', 'disable')
+    adb('shell', 'svc', 'power', 'stayon', 'true')
+    adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
     def launch():
         result = adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
@@ -89,6 +98,10 @@ def main():
         adb('shell', 'am', 'force-stop', PACKAGE)
         launch()
     print('Four-character and older eight-character codes pass local validation.')
+    result = adb('shell', 'am', 'instrument', '-w',
+                 PACKAGE + '.test/' + PACKAGE + '.DashboardSmoke')
+    assert 'dashboard=passed' in result and 'INSTRUMENTATION_CODE: -1' in result, result
+    print('Academy dashboard opens the roster, enrollment, keyring and ride screens.')
 
 
 if __name__ == '__main__':
