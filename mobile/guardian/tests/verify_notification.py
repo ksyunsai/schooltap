@@ -9,8 +9,8 @@ import xml.etree.ElementTree as ET
 PACKAGE = "kr.schooltap.parent"
 
 
-def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=30)
+def adb(*args, timeout=30):
+    return subprocess.check_output(["adb", *args], text=True, timeout=timeout)
 
 
 def screen():
@@ -30,7 +30,11 @@ def tap_matching(predicate):
                     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
                     return
         time.sleep(0.5)
-    raise AssertionError("Expected visible Android UI control was not found")
+    focus = [line.strip() for line in adb("shell", "dumpsys", "window").splitlines()
+             if "mCurrentFocus" in line or "mFocusedApp" in line]
+    visible = [(n.get("package"), n.get("text"), n.get("resource-id")) for n in screen().iter("node")]
+    crashes = adb("logcat", "-b", "crash", "-d", "-t", "50")
+    raise AssertionError(f"Guardian setup control unavailable. {focus} {visible[-16:]} {crashes[-2000:]}")
 
 
 def main(artifact_dir):
@@ -38,8 +42,12 @@ def main(artifact_dir):
     assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "QA expects an emulator"
     adb("install", str(apk))
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000")
     adb("shell", "wm", "dismiss-keyguard")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    adb("shell", "input", "keyevent", "KEYCODE_MENU")
+    launched = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    assert "Status: ok" in launched, launched
     tap_matching(lambda node: node.get("resource-id") == PACKAGE + ":id/test_notification")
 
     for _ in range(12):
@@ -59,10 +67,10 @@ def main(artifact_dir):
     probe, = pathlib.Path("guardian-probe").glob("*.apk")
     adb("install", "-t", str(probe))
     result = adb("shell", "am", "instrument", "-w",
-                 PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe")
+                 PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe", timeout=180)
     if "SCHOOLTAP_QA_OK" not in result:
         raise AssertionError(result[-1800:])
-    print("Android notification contentIntent launched native AlertActivity")
+    print("Bundled guardian web home, family switch, checklist, settings and native alert verified")
 
 
 if __name__ == "__main__":
