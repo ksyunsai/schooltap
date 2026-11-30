@@ -1,0 +1,39 @@
+name: Prepare guardian pilot for local signing
+on:
+  push:
+    paths: ['.github/workflows/guardian-offline-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  unsigned:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build unsigned resource template
+        working-directory: mobile/guardian
+        run: |
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$sdk/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+          python3 - <<'PY'
+          import json
+          project = 'offlinezz'
+          sender = '987654321012'
+          values = {'project_info':{'project_number':sender,'project_id':project,'storage_bucket':project+'.firebasestorage.app'},'client':[{'client_info':{'mobilesdk_app_id':'1:'+sender+':android:'+'a'*22,'android_client_info':{'package_name':'kr.schooltap.parent'}},'api_key':[{'current_key':'AIza'+'Z'*35}]}],'configuration_version':'1'}
+          with open('app/google-services.json','w') as f: json.dump(values,f)
+          PY
+          bash ./gradlew --no-daemon :app:assembleRelease
+          mkdir -p offline
+          cp app/build/outputs/apk/release/*unsigned.apk offline/template.unsigned
+          cp "$sdk/lib/apksigner.jar" "$sdk/zipalign" "$sdk/aapt" offline/
+          cp -r "$sdk/lib64" offline/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SchoolTap-Guardian-offline-toolkit
+          path: mobile/guardian/offline/
+          if-no-files-found: error
