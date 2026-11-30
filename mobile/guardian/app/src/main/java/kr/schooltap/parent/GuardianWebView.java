@@ -24,7 +24,7 @@ final class GuardianWebView extends WebView {
     private static final String DIRECTORY = "/guardian-home/";
     private static final String HOME = ORIGIN + DIRECTORY + "index.html";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; " +
-            "img-src 'self' data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; " +
+            "img-src 'self' data: https://tile.openstreetmap.org; connect-src 'none'; frame-src 'none'; worker-src 'none'; " +
             "object-src 'none'; form-action 'none'; base-uri 'none'";
     interface Host {
         void action(GuardianWebView source, Uri uri);
@@ -48,7 +48,9 @@ final class GuardianWebView extends WebView {
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setDomStorageEnabled(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setUserAgentString(settings.getUserAgentString() + " SchoolTapGuardian/" + BuildConfig.VERSION_NAME +
+                " (+https://ksyunsai.github.io/schooltap/)");
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false);
@@ -89,6 +91,10 @@ final class GuardianWebView extends WebView {
     private WebResourceResponse asset(WebResourceRequest request) {
         Uri uri = request.getUrl();
         String path = uri.getEncodedPath();
+        // This sole network resource is requested only after the guardian opens a street map.
+        if ("GET".equals(request.getMethod()) && !request.isForMainFrame() && "https".equals(uri.getScheme()) &&
+                "tile.openstreetmap.org".equals(uri.getEncodedAuthority()) && path != null &&
+                path.matches("/[0-9]{1,2}/[0-9]{1,6}/[0-9]{1,6}\\.png") && uri.getEncodedQuery() == null) return null;
         if ("GET".equals(request.getMethod()) && "https".equals(uri.getScheme()) &&
                 "appassets.androidplatform.net".equals(uri.getEncodedAuthority()) &&
                 path != null && path.startsWith(DIRECTORY) && uri.getEncodedQuery() == null) {
@@ -97,6 +103,7 @@ final class GuardianWebView extends WebView {
             switch (file) {
                 case "index.html": mime = "text/html"; break;
                 case "home.css": mime = "text/css"; break;
+                case "bus-map.js":
                 case "home.js": mime = "application/javascript"; break;
                 default: return unavailable();
             }
@@ -127,6 +134,16 @@ final class GuardianWebView extends WebView {
         String snapshot = state;
         evaluateJavascript("(function(){window.SchoolTapHome.render(JSON.parse(" + snapshot + "));return true;})()",
                 rendered -> { if (ready && snapshot.equals(state) && !"true".equals(rendered)) host.failed(this); });
+    }
+
+    void stopResult(String child, boolean success) {
+        if (ready && HOME.equals(getUrl())) evaluateJavascript("window.SchoolTapHome.stopResult(" +
+                JSONObject.quote(child) + "," + success + ")", null);
+    }
+
+    void locationResult(String child, Double lat, Double lon) {
+        if (ready && HOME.equals(getUrl())) evaluateJavascript("window.SchoolTapHome.locationResult(" +
+                JSONObject.quote(child) + "," + lat + "," + lon + ")", null);
     }
 
     void back(Runnable exit) {

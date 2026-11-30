@@ -24,6 +24,12 @@ import android.widget.TextView;
 public final class MainActivity extends Screen implements GuardianWebView.Host {
     private static final int TEST_PERMISSION = 10;
     private static final int ENROLL_PERMISSION = 11;
+    private static final int STOP_LOCATION_PERMISSION = 12;
+    private StopLocation stopLocation;
+    private String locatingChild = "";
+    private boolean savingStop;
+    private String approachBinding = "", approachChildRef = "";
+    private long busNavigation;
     private TextView notice;
     private EditText invitation;
     private Button connect;
@@ -35,6 +41,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
     private String loadingBinding = "";
     private String selectedChild = "";
     private boolean homeUnavailable;
+    private boolean confirmedDashboard;
     private GuardianHome home;
     private GuardianWebView web;
     private boolean webUnavailable;
@@ -57,14 +64,46 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         home = new GuardianHome(this);
+        stopLocation = new StopLocation(this);
+        readApproachIntent(getIntent());
         if (state != null) selectedChild = state.getString("selectedChild", "");
         RideAlerts.createChannel(this);
         show();
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readApproachIntent(intent);
+        if (started) { show(); fetchHome(); }
+    }
+
+    private void readApproachIntent(Intent intent) {
+        if (intent == null || !"kr.schooltap.parent.OPEN_BUS".equals(intent.getAction())) return;
+        String candidate = intent.getStringExtra("binding");
+        String childRef = intent.getStringExtra("child_ref");
+        if (candidate == null || candidate.isEmpty() || !candidate.equals(GuardianLink.bindingId(this))) return;
+        approachBinding = candidate;
+        approachChildRef = childRef != null && childRef.matches("[0-9a-f]{64}") ? childRef : "";
+        managing = false;
+        intent.setAction(null);
+    }
+
+    private static String childRef(String binding, String childId) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    (binding.toLowerCase(java.util.Locale.ROOT) + ":" + childId)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder value = new StringBuilder(64);
+            for (byte b : bytes) value.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+            return value.toString();
+        } catch (java.security.NoSuchAlgorithmException unavailable) { throw new IllegalStateException(unavailable); }
+    }
+
     @Override protected void onStart() {
         super.onStart();
         started = true;
+        confirmedDashboard = false;
         RideHistory.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         GuardianLink.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         boolean linked = GuardianLink.isLinked(this);
@@ -76,6 +115,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
 
     @Override protected void onStop() {
         started = false;
+        stopLocation.cancel();
         RideHistory.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
         GuardianLink.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
         super.onStop();
@@ -95,6 +135,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             displayedBinding = binding;
             loadingBinding = "";
             homeUnavailable = false;
+            confirmedDashboard=false;
         }
         showingHome = !binding.isEmpty() && !managing;
         invitation = null;
@@ -180,6 +221,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             loadingBinding = "";
             if (!binding.equals(GuardianLink.bindingId(this))) return;
             homeUnavailable = data == null;
+            confirmedDashboard = data != null;
             if (data != null) GuardianHome.cache(this, binding, data);
             if (started && showingHome) show();
         });
@@ -203,6 +245,14 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         renderedChildren = dashboard == null ? new JSONArray() : dashboard.optJSONArray("children");
         if (childIndex(selectedChild) < 0)
             selectedChild = renderedChildren.length() == 0 ? "" : renderedChildren.optJSONObject(0).optString("id");
+        if (binding.equals(approachBinding) && renderedChildren.length() > 0) {
+            for (int i=0; i<renderedChildren.length(); i++) {
+                String id = renderedChildren.optJSONObject(i).optString("id");
+                if (childRef(binding,id).equals(approachChildRef)) { selectedChild=id; break; }
+            }
+            approachBinding=""; approachChildRef="";
+            busNavigation++;
+        }
         renderedAlerts = RideHistory.recent(this);
         JSONArray alerts = new JSONArray();
         try {
@@ -211,9 +261,9 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
                 alerts.put(new JSONObject().put("title",RideAlerts.localized(this,entry.language).getString(copy[0]))
                         .put("received",entry.received));
             }
-            String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable ? "offline" : "ready");
+            String phase = dashboard == null ? (homeUnavailable ? "error" : "loading") : (homeUnavailable || !confirmedDashboard ? "offline" : "ready");
             web.render(new JSONObject().put("language",RideAlerts.appLanguage(this)).put("phase",phase)
-                    .put("children",renderedChildren).put("selectedChildId",selectedChild).put("alerts",alerts)
+                    .put("busNavigation",busNavigation).put("children",renderedChildren).put("selectedChildId",selectedChild).put("alerts",alerts)
                     .put("tasks",GuardianTasks.list(this,binding,selectedChild))
                     .put("lastUpdated",dashboard == null ? 0 : GuardianHome.received(this)));
         } catch (JSONException invalid) { failed(web); }
@@ -249,6 +299,23 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
                 !target.isHierarchical() || target.getHost() == null || target.getUserInfo() != null ||
                 target.getPort() != -1 || !"".equals(target.getPath()) || target.getEncodedFragment() != null) return;
         switch (target.getHost()) {
+            case "map-license":
+                try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright"))); }
+                catch (android.content.ActivityNotFoundException unavailable) {}
+                break;
+            case "locate-stop":
+                if (!knownChild(target)) return;
+                locatingChild=selectedChild;
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+                        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.ACCESS_FINE_LOCATION}, STOP_LOCATION_PERMISSION);
+                } else locateStop();
+                break;
+            case "stop-clear":
+            case "stop-save":
+                if (knownChild(target)) setStop(source,target);
+                break;
             case "settings":
             case "add-child":
                 managing = true;
@@ -280,6 +347,43 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
                 show();
                 break;
         }
+    }
+
+    private boolean knownChild(Uri target) {
+        return started && childIndex(selectedChild) >= 0 && selectedChild.equals(target.getQueryParameter("child"));
+    }
+
+    private void locateStop() {
+        GuardianWebView source=web;
+        String child=locatingChild;
+        if (source==null || !child.equals(selectedChild) || !started) return;
+        stopLocation.start(location -> {
+            if (source==web && child.equals(selectedChild)) source.locationResult(child,
+                    location==null ? null : location.getLatitude(),location==null ? null : location.getLongitude());
+        });
+    }
+
+    private void setStop(GuardianWebView source, Uri target) {
+        String child=selectedChild;
+        if (savingStop) { source.stopResult(child,false); return; }
+        Double lat=null, lon=null;
+        String label="";
+        if ("stop-save".equals(target.getHost())) {
+            label=target.getQueryParameter("label");
+            try {
+                lat=Double.valueOf(target.getQueryParameter("lat"));
+                lon=Double.valueOf(target.getQueryParameter("lon"));
+                if(!Double.isFinite(lat)||Math.abs(lat)>90||!Double.isFinite(lon)||Math.abs(lon)>180||
+                        label==null||label.codePointCount(0,label.length())>60) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException | NullPointerException invalid) {source.stopResult(child,false);return;}
+        }
+        savingStop=true;
+        GuardianLink.setStop(this,source.binding,child,lat,lon,label,success -> {
+            savingStop=false;
+            if (isDestroyed() || isFinishing() || !source.binding.equals(GuardianLink.bindingId(this))) return;
+            if (source==web) source.stopResult(child,success);
+            if (success) fetchHome();
+        });
     }
 
     private void showNativeHome() {
@@ -379,6 +483,12 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == STOP_LOCATION_PERMISSION) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) locateStop();
+            else if (web!=null) web.locationResult(locatingChild,null,null);
+            return;
+        }
         if (code != TEST_PERMISSION && code != ENROLL_PERMISSION) return;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) permissionThen(code);
         else if (notice != null) notice.setText(R.string.permission_hint);

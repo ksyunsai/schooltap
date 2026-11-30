@@ -19,7 +19,7 @@
     <string name="event_alight_title">하차 태그를 확인했어요</string>
     <string name="event_alight_body">연결한 아이의 버스 하차가 기록되었어요.</string>
     <string name="event_approach_title">버스가 가까워지고 있어요</string>
-    <string name="event_approach_body">약 10분 뒤에 정류장 근처에 도착할 예정이에요.</string>
+    <string name="event_approach_body">차량이 정류장 알림 반경에 들어왔어요. 도착까지 약 10분으로 예상되며 교통 상황에 따라 달라질 수 있어요.</string>
     <string name="event_check_title">하차 여부를 확인해 주세요</string>
     <string name="event_check_body">승차한 지 한 시간이 지났는데 하차 태그 기록이 없어요.</string>
     <string name="public_notification">새 스쿨탭 알림이 도착했어요.</string>

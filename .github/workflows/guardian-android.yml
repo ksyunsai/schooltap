@@ -62,6 +62,41 @@ jobs:
           name: SchoolTap-Guardian-Test-Probe
           path: mobile/guardian/app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error
+      - name: Build unsigned template for locally signed pilot updates
+        run: |
+          # The pilot is personalized and signed on the owner's build machine.
+          # These fixed-width resource placeholders contain no project credentials.
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          sender = "987654321012"
+          project = "offlinezz"
+          client = {
+              "client_info": {
+                  "mobilesdk_app_id": f"1:{sender}:android:" + "a" * 22,
+                  "android_client_info": {"package_name": "kr.schooltap.parent"},
+              },
+              "api_key": [{"current_key": "AIza" + "Z" * 35}],
+          }
+          config = {
+              "project_info": {
+                  "project_number": sender,
+                  "project_id": project,
+                  "storage_bucket": f"{project}.firebasestorage.app",
+              },
+              "client": [client],
+              "configuration_version": "1",
+          }
+          Path("app/google-services.json").write_text(json.dumps(config))
+          PY
+          bash ./gradlew --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk build/download/template.unsigned
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SchoolTap-Guardian-Unsigned-Pilot-Template
+          path: mobile/guardian/build/download/template.unsigned
+          if-no-files-found: error
 
   notification-os-check:
     needs: guardian-apk

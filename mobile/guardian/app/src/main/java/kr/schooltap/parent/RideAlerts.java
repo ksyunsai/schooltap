@@ -65,7 +65,7 @@ final class RideAlerts {
     }
 
     static boolean sample(Context context) {
-        return post(context, SAMPLE, "sample", appLanguage(context), "");
+        return post(context, SAMPLE, "sample", appLanguage(context), "", null);
     }
 
     static synchronized void receive(Context context, Map<String, String> data) {
@@ -85,7 +85,7 @@ final class RideAlerts {
         long cutoff = now - 24L * 60 * 60 * 1000;
         if (receipts.getLong(receipt, 0) >= cutoff) return;
         RideHistory.record(context, binding, eventId, kind, now, language);
-        if (post(context, kind, eventId, language, binding)) {
+        if (post(context, kind, eventId, language, binding, data.get("child_ref"))) {
             SharedPreferences.Editor update = receipts.edit();
             for (Map.Entry<String, ?> saved : receipts.getAll().entrySet()) {
                 if (saved.getValue() instanceof Long && (Long) saved.getValue() < cutoff) update.remove(saved.getKey());
@@ -94,7 +94,7 @@ final class RideAlerts {
         }
     }
 
-    private static boolean post(Context context, String kind, String eventId, String language, String binding) {
+    private static boolean post(Context context, String kind, String eventId, String language, String binding, String childRef) {
         createChannel(context);
         if (!enabled(context)) return false;
         Context strings = localized(context, language);
@@ -103,6 +103,11 @@ final class RideAlerts {
                 .setData(new Uri.Builder().scheme("schooltap-internal").authority("alert")
                         .appendPath(binding).appendPath(eventId).build())
                 .putExtra("event", kind).putExtra("lang", language).putExtra("binding", binding);
+        if ("APPROACHING_10M".equals(kind)) {
+            detail.setClass(context,MainActivity.class).setAction("kr.schooltap.parent.OPEN_BUS")
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            if (childRef != null && childRef.matches("[0-9a-f]{64}")) detail.putExtra("child_ref", childRef);
+        }
         PendingIntent open = PendingIntent.getActivity(context, 0, detail,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification publicView = builder(context).setContentTitle(context.getString(R.string.app_name))

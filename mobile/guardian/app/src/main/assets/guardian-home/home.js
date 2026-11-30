@@ -44,8 +44,10 @@
     r => r && ['BOARD','ALIGHT'].includes(r.event_type) && Number.isFinite(r.tagged_at_ms) && r.tagged_at_ms > 0);
 
   function navigate(which, moveFocus) {
+    if (which !== "bus") {closeEditor();discardMap();}
     tab = which;
     draw();
+    updatePolling();
     if (moveFocus) {
       const control = document.querySelector('[data-tab="' + which + '"]');
       if (control) control.focus({preventScroll:true});
@@ -169,13 +171,152 @@
     }
     return card;
   }
+  let liveMap = null, editor = null, activeTimer = 0, lastMapRequest = 0;
+  const valid = p => window.SchoolTapMap.valid(p);
+  const coords = p => p.lat.toFixed(5)+', '+p.lon.toFixed(5);
+  const license = () => {location.href=actionURL('map-license');};
+  function snapshot() {
+    const gps=child?.gps||{};
+    const fresh=valid(gps.bus) && Number.isFinite(gps.bus.at) && Date.now()-gps.bus.at<=90000 &&
+      gps.bus.at<=Date.now()+30000 && model.phase==='ready' && gps.active===true;
+    const liveState=['TRACKING','APPROACHING','AT_STOP'].includes(gps.state);
+    const state=(liveState&&!fresh)?'STALE':gps.state;
+    return {gps,state,bus:fresh?gps.bus:null,stop:valid(gps.stop)?gps.stop:null};
+  }
+  function stopPolling() {clearInterval(activeTimer);activeTimer=0;}
+  function updatePolling() {
+    if(tab!=='bus'||!child||document.hidden){stopPolling();return;}
+    if(activeTimer)return;
+    const poll=()=>{
+      if(tab!=='bus'||!child||document.hidden){stopPolling();return;}
+      // Age displayed fixes locally even when a network request is in progress.
+      draw();
+      if(Date.now()-lastMapRequest>=10000){
+        lastMapRequest=Date.now();
+        location.href=actionURL('refresh');
+      }
+    };
+    activeTimer=setInterval(poll,15000);
+    if(Date.now()-lastMapRequest>=10000){lastMapRequest=Date.now(); location.href=actionURL('refresh');}
+  }
+  document.addEventListener('visibilitychange',updatePolling);
+  function discardMap() {if(liveMap)liveMap.dispose();liveMap=null;}
+  function closeEditor() {
+    if(!editor)return false;
+    if(editor.map)editor.map.dispose();
+    editor.dialog.close();editor.dialog.remove();editor=null;return true;
+  }
+  function editStop() {
+    closeEditor();
+    const {stop,bus}=snapshot();
+    const dialog=node('dialog','detail stop-editor');
+    dialog.setAttribute('aria-labelledby','edit-stop-title');
+    const heading=byId(node('h2','',t('우리 아이 정류장 설정','Choose a stop for this child')),'edit-stop-title');
+    const field=(title,value)=>{
+      const label=node('label','',title),input=node('input');
+      input.value=value;label.append(input);dialog.append(label);return input;
+    };
+    dialog.append(heading,node('p','subtle',t('이 휴대폰에서 받을 도착 알림과 통과 기록에 사용해요.',
+      'This phone will use this stop for arrival alerts and pass status.')));
+    const label=field(t('정류장 이름','Stop name'),stop?.label||'');label.maxLength=60;
+    const lat=field(t('위도','Latitude'),stop?String(stop.lat):'');
+    const lon=field(t('경도','Longitude'),stop?String(stop.lon):'');
+    lat.inputMode=lon.inputMode='decimal';
+    const note=node('p','subtle');note.setAttribute('role','status');
+    const buttons=node('div','stop-actions'), mapHost=node('div');
+    const pick=(point,center)=>{
+      if(!editor||!valid(point))return;
+      lat.value=point.lat.toFixed(6);lon.value=point.lon.toFixed(6);
+      if(editor.map){editor.map.update(point,bus);if(center)editor.map.setCenter(point,16);}
+      note.textContent=t('위치를 선택했어요. 저장을 누르세요.','Location selected. Tap Save to use it.');
+    };
+    const parse=()=>{if(!lat.value.trim()||!lon.value.trim())return null;
+      const p={lat:Number(lat.value),lon:Number(lon.value)};return valid(p)?p:null;};
+    const choose=button('button soft',t('지도에서 찍기','Pick on street map'),()=>{
+      if(editor.map)return;
+      editor.map=window.SchoolTapMap.streetMap({t,stop:parse(),bus,onPick:p=>pick(p,false),openLicense:license});
+      mapHost.append(editor.map.root);choose.disabled=true;
+    });
+    const locate=button('button soft',t('현재 위치 사용','Use my current location'),()=>{
+      note.textContent=t('현재 위치를 확인하고 있어요…','Getting your location…');
+      location.href=actionURL('locate-stop',{child:child.id});
+    });
+    buttons.append(locate,choose);
+    const explain=node('p','subtle',t('지도를 열면 OpenStreetMap에 표시할 지역이 전달돼요. 지도를 열지 않고 좌표를 입력해도 돼요.',
+      'Opening the street map shares the viewed area with OpenStreetMap. You can also enter coordinates directly.'));
+    const footer=node('div','stop-actions');
+    const save=button('button dark',t('정류장 저장','Save stop'),()=>{
+      const p=parse();
+      if(!p){note.textContent=t('위도와 경도를 확인해 주세요.','Check the latitude and longitude.');return;}
+      submit('stop-save',{lat:p.lat,lon:p.lon,label:label.value.trim()});
+    });
+    const clear=button('button soft',t('학원 기본 정류장 사용','Use academy stop'),()=>submit('stop-clear',{}));
+    const cancel=button('button soft',t('닫기','Close'),closeEditor);
+    function submit(cmd,fields) {
+      if(editor.pending)return;
+      editor.pending=true;save.disabled=clear.disabled=true;note.textContent=t('저장 중…','Saving…');
+      location.href=actionURL(cmd,{child:child.id,...fields});
+    }
+    footer.append(save);if(stop?.source==='guardian')footer.append(clear);footer.append(cancel);
+    dialog.append(buttons,explain,mapHost,note,footer);
+    editor={dialog,id:child.id,map:null,note,pick,save,clear,pending:false};
+    dialog.addEventListener('cancel',event=>{event.preventDefault();closeEditor();});
+    document.body.append(dialog);dialog.showModal();
+  }
+  function stopResult(id,saved) {
+    if(!editor||id!==editor.id)return;
+    if(saved){closeEditor();return;}
+    editor.pending=false;editor.clear.disabled=editor.save.disabled=false;
+    editor.note.textContent=t('저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.','Could not save. Check your connection and try again.');
+  }
+  function locationResult(id,lat,lon) {
+    if(!editor||id!==editor.id)return;
+    if(valid({lat,lon})){editor.pick({lat,lon},true);return;}
+    editor.note.textContent=t('정확한 현재 위치를 찾지 못했어요. 지도에서 찍거나 좌표를 입력해 주세요.',
+      'A precise location was unavailable. Pick on the map or enter coordinates.');
+  }
   function busCard() {
-    const card = node('section','panel bus-card'), list = rides();
-    card.append(node('h2','',t('🗺️ 차량 · 정류장','🗺️ Bus & stop')),rows([
+    const card=node('section','panel bus-card'), {gps,state,bus,stop}=snapshot();
+    const status={
+      OFF:t('운행 대기','No active trip'),WAITING:t('차량 GPS 신호 대기','Waiting for vehicle GPS'),
+      STALE:t('최신 차량 위치 대기','Waiting for a fresh bus location'),
+      TRACKING:t('차량 운행 중','Bus en route'),APPROACHING:t('정류장 도착 약 10분 전','About 10 minutes to your stop'),
+      AT_STOP:t('차량이 정류장 근처에 있어요','Bus near your stop'),
+      PASSED:t('차량이 정류장을 지났어요','Bus passed your stop'),NO_STOP:t('정류장을 설정해 주세요','Choose a stop')
+    };
+    card.append(node('h2','',t('🗺️ 차량 · 정류장','🗺️ Bus & stop')),
+      node('p','gps-state',status[state]||t('차량 GPS 정보 대기','Waiting for vehicle GPS data')));
+    if(state==='APPROACHING')card.append(node('p','subtle',t('거리 기준 예상 시간으로, 도로 상황에 따라 달라질 수 있어요.',
+      'This distance-based estimate can change with traffic.')));
+    const dist=gps.distance_m;
+    card.append(rows([
       [t('배정 차량','Assigned bus'),vehicle(child)||t('미등록','Unassigned')],
-      [t('우리 아이 정류장','Child’s stop'),child.stop||t('미등록','Unassigned')],
-      [t('최근 키링 태그','Latest keyring tap'),list.length?eventName(list[0])+' · '+when(list[0].tagged_at_ms):'']
-    ]),node('p','empty',t('현재 시제품 차량은 실시간 위치를 전송하지 않아요.','This pilot bus does not report a live location.')));
+      [t('운행 방향','Trip direction'),gps.direction==='PICKUP'?t('등원','Pickup'):gps.direction==='DROPOFF'?t('하원','Drop-off'):''],
+      [t('우리 아이 정류장','Child’s stop'),stop?(stop.label||t('지정 위치','Selected location'))+
+        (stop.source==='guardian'?t(' · 개인 설정',' · Personal'):t(' · 학원 설정',' · Academy')):(child.stop||'')],
+      [t('정류장 좌표','Stop coordinates'),stop?coords(stop):''],
+      [t('차량 좌표','Bus coordinates'),bus?coords(bus):''],
+      [t('최근 GPS 수신','Last GPS fix'),when(gps.updated_at||bus?.at)],
+      [t('운행 종료','Trip ended'),when(gps.ended_at)],
+      [t('직선거리','Straight-line distance'),bus&&Number.isFinite(dist)?(dist>=1000?(dist/1000).toFixed(1)+' km':Math.round(dist)+' m'):''],
+      [t('정류장 접근 시각','Seen near stop'),when(gps.at_stop_at)],
+      [t('정류장 통과 시각','Passed stop'),when(gps.passed_at)]
+    ]));
+    const actions=node('div','stop-actions');
+    actions.append(button('button dark',t('정류장 설정','Set stop'),editStop));
+    if(bus||stop){
+      if(!liveMap){
+        actions.append(button('button soft',t('도로 지도 열기','Open street map'),()=>{
+          liveMap=window.SchoolTapMap.streetMap({t,stop,bus,openLicense:license});draw();
+        }));
+        card.append(node('p','subtle',t('도로 지도를 열면 OpenStreetMap에 표시할 지역이 전달돼요.',
+          'Opening the street map shares the viewed area with OpenStreetMap.')));
+      } else {
+        liveMap.update(stop,bus);card.append(liveMap.root);
+        actions.append(button('button soft',t('지도 닫기','Close map'),()=>{discardMap();draw();}));
+      }
+    } else discardMap();
+    card.append(actions);
     return card;
   }
   function tasksCard() {
@@ -253,21 +394,24 @@
     content.append(tools);
     main.replaceChildren(content);
   }
+  let seenNavigation=0;
   function render(next) {
     const prev = child && child.id;
     model = next && typeof next==='object'?next:{};
     if(!Array.isArray(model.children)) model.children=[];
     if(!['ready','loading','offline','error'].includes(model.phase)) model.phase='error';
     child=model.children.find(c=>c.id===model.selectedChildId)||model.children[0]||null;
-    if(!child || prev!==child.id) {closeDetail();tab='bubbles';expanded=false;draft='';}
+    if(!child || prev!==child.id) {closeEditor();discardMap();closeDetail();tab='bubbles';expanded=false;draft='';}
+    if(child && model.busNavigation>seenNavigation){seenNavigation=model.busNavigation;tab='bus';}
     document.documentElement.lang=model.language==='en'?'en':'ko';
     document.getElementById('brand-name').textContent=t('학부모 안심톡','Parent App');
     document.getElementById('school').textContent=child?child.school_name:'';
     document.getElementById('settings').textContent=t('설정','Settings');
     document.title='SchoolTap™ '+t('학부모 안심톡','Parent App');
-    draw();
+    draw();updatePolling();
   }
-  window.SchoolTapHome=Object.freeze({render,back(){
+  window.SchoolTapHome=Object.freeze({render,stopResult,locationResult,back(){
+    if(closeEditor())return true;
     if(closeDetail())return true;
     if(tab!=='bubbles'){navigate('bubbles');return true;}
     return false;

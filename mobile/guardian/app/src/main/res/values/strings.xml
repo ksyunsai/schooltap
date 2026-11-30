@@ -19,7 +19,7 @@
     <string name="event_alight_title">Drop-off confirmed</string>
     <string name="event_alight_body">A drop-off tap was recorded for your linked child.</string>
     <string name="event_approach_title">The bus is getting close</string>
-    <string name="event_approach_body">The bus is expected near your stop in about 10 minutes.</string>
+    <string name="event_approach_body">The bus entered your alert area. Allow about 10 minutes. Traffic may change the arrival time.</string>
     <string name="event_check_title">Please check the drop-off</string>
     <string name="event_check_body">An hour has passed since boarding without a drop-off tap.</string>
     <string name="public_notification">There’s a new SchoolTap notification.</string>

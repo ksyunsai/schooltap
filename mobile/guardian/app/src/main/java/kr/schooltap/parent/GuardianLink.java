@@ -140,6 +140,26 @@ final class GuardianLink {
         });
     }
 
+    static void setStop(Context context, String binding, String childId, Double lat, Double lon, String label, Callback done) {
+        Context ctx = context.getApplicationContext();
+        HOME.execute(() -> {
+            boolean saved = false;
+            try {
+                if (configured() && !binding.isEmpty() && binding.equals(bindingId(ctx))) {
+                    String secret = deviceSecret(prefs(ctx), false);
+                    if (secret != null) {
+                        JSONObject body = new JSONObject().put("action", "stop").put("deviceSecret", secret)
+                                .put("childId", childId).put("label", label)
+                                .put("lat", lat == null ? JSONObject.NULL : lat)
+                                .put("lon", lon == null ? JSONObject.NULL : lon);
+                        saved = post(DEVICE_ENDPOINT, body).optBoolean("ok");
+                    }
+                }
+            } catch (Exception unavailable) { /* Keep the draft until the guardian can retry. */ }
+            complete(done, saved);
+        });
+    }
+
     static void onNewToken(Context context, String ignoredToken) {
         if (!configured()) return;
         Context ctx = context.getApplicationContext();
