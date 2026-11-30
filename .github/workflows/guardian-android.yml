@@ -126,4 +126,10 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 360
           disable-animations: true
-          script: timeout 8m python3 mobile/guardian/tests/verify_notification.py guardian-artifact
+          script: bash -o pipefail -c 'timeout 8m python3 mobile/guardian/tests/verify_notification.py guardian-artifact 2>&1 | tee "$RUNNER_TEMP/guardian-emulator.log"'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: SchoolTap-Guardian-Emulator-Diagnostics
+          path: ${{ runner.temp }}/guardian-emulator.log
+          if-no-files-found: warn
