@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, createHash, createHmac } from "node:crypto";
 
 test("HQ owner HTTP contract keeps owner and device credentials separate",async () => {
   const fetchBefore=globalThis.fetch, denoBefore=globalThis.Deno;
@@ -82,5 +82,54 @@ test("HQ owner HTTP contract keeps owner and device credentials separate",async 
     globalThis.fetch=fetchBefore;
     if(denoBefore===undefined) delete globalThis.Deno;
     else globalThis.Deno=denoBefore;
+  }
+});
+
+test("director operations derive the school from the bearer and issue codes accepted by the installed apps",async () => {
+  const originalFetch=globalThis.fetch, originalDeno=globalThis.Deno;
+  const cap="sth1_"+"a".repeat(64), key="synthetic-key";
+  globalThis.Deno={serve(){},env:{get:(name)=>({SUPABASE_URL:"https://fixture.invalid",SUPABASE_SERVICE_ROLE_KEY:key})[name]}};
+  const {handle}=await import("../functions/hq-owner/index.ts");
+  const calls=[];
+  let rpcResult={students:[],rides:[]};
+  globalThis.fetch=async (url,opts)=>{
+    assert.equal(url.pathname,"/rest/v1/rpc/schooltap_hq_director_ops");
+    assert.equal(opts.headers.Authorization,"Bearer "+key);
+    const args=JSON.parse(opts.body);
+    assert.equal(args.p_hash,createHash("sha256").update(cap).digest("hex"));
+    calls.push(args);
+    return Response.json(rpcResult);
+  };
+  const call=(body,token=cap)=>handle(new Request("https://fixture.invalid",{
+    method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify(body),
+  }));
+  try {
+    assert.equal((await call({action:"director_dashboard",school_id:randomUUID()})).status,400);
+    assert.equal((await call({action:"director_vehicle_code"},"sta1_"+"a".repeat(64))).status,403);
+    assert.equal(calls.length,0);
+    assert.deepEqual(await (await call({action:"director_dashboard"})).json(),rpcResult);
+    const request=randomUUID(), student="STU-"+randomUUID();
+    rpcResult={id:student};
+    await call({action:"director_add_student",name:" Test ",stop:" ",request_id:request});
+    assert.equal(calls.at(-1).p_request_id,request);
+    assert.equal(calls.at(-1).p_name,"Test");
+    assert.equal(calls.at(-1).p_stop,"");
+    await call({action:"director_bind_tag",student_id:student,uid:"04:aa:b5:09",replace:false});
+    assert.equal(calls.at(-1).p_uid,"04AAB509");
+    assert.equal(calls.at(-1).p_action,"director_bind_tag");
+    await call({action:"director_bind_tag",student_id:student,uid:"04:aa:b5:09",replace:true});
+    assert.equal(calls.at(-1).p_action,"director_replace_tag");
+    rpcResult={expires_at:"2026-01-01T00:10:00Z"};
+    for (const payload of [{action:"director_guardian_code",student_id:student},{action:"director_vehicle_code"}]) {
+      const {code,expires_at}=await (await call(payload)).json();
+      assert.equal(expires_at,rpcResult.expires_at);
+      assert.match(code,/^[A-HJKMNP-Z2-9]{4}$/);
+      assert.equal(calls.at(-1).p_code_hash,createHmac("sha256",key).update("schooltap-short-code/v1/STAP"+code).digest("hex"));
+    }
+    rpcResult={error:"denied"};
+    assert.equal((await call({action:"director_dashboard"})).status,403);
+  } finally {
+    globalThis.fetch=originalFetch;
+    if(originalDeno===undefined) delete globalThis.Deno; else globalThis.Deno=originalDeno;
   }
 });

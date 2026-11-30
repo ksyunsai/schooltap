@@ -7,8 +7,12 @@ const encoder = new TextEncoder();
 const ownerFields: Record<string, string[]> = {
   list: [], create_school: ["name"], issue_admin: ["school_id","label"], revoke: ["id","expected_status"],
 };
+const directorFields: Record<string, string[]> = {
+  director_dashboard: [], director_add_student: ["name","stop","request_id"],
+  director_bind_tag: ["student_id","uid"], director_guardian_code: ["student_id"], director_vehicle_code: [],
+};
 const errors: Record<string, number> = {
-  invalid:400, unauthorized:401, denied:403, conflict:409, rate_limited:429, unavailable:503,
+  invalid:400, unauthorized:401, denied:403, not_found:404, conflict:409, rate_limited:429, unavailable:503,
 };
 type Json = Record<string, unknown>;
 
@@ -127,10 +131,47 @@ export async function handle(req: Request) {
         p_material:await mac("activation",code+"/"+body.deviceSecret),p_address:await mac("address",addressBucket(req)),
       }));
     }
-    if (action === "director_status") {
-      if (!allowFields(body,[])) return fail("invalid");
+    if (action === "director_status" || Object.hasOwn(directorFields,action)) {
+      const fields = directorFields[action] || [];
+      const allowsReplace = action === "director_bind_tag" && Object.hasOwn(body,"replace");
+      if (!allowFields(body,allowsReplace ? [...fields,"replace"] : fields)
+        || (allowsReplace && typeof body.replace !== "boolean")) return fail("invalid");
       if (!bearer || !/^sth1_[a-f0-9]{64}$/.test(bearer)) return fail("denied");
-      return success(await rpc("director_status",{p_hash:hex(await crypto.subtle.digest("SHA-256",encoder.encode(bearer)))}));
+      const hash = hex(await crypto.subtle.digest("SHA-256",encoder.encode(bearer)));
+      if (action === "director_status") return success(await rpc("director_status",{p_hash:hash}));
+      const args: Json = {p_hash:hash,p_action:action};
+      if (action === "director_add_student") {
+        args.p_name = label(body.name,60);
+        if (!args.p_name || typeof body.stop !== "string" || /[\x00-\x1f\x7f]/.test(body.stop)
+          || [...body.stop.trim()].length > 80 || typeof body.request_id !== "string"
+          || !uuid.test(body.request_id)) return fail("invalid");
+        args.p_stop = body.stop.trim();
+        args.p_request_id = body.request_id;
+      }
+      if (action === "director_guardian_code" || action === "director_bind_tag") {
+        if (typeof body.student_id !== "string" || !body.student_id.startsWith("STU-")
+          || !uuid.test(body.student_id.slice(4))) return fail("invalid");
+        args.p_student_id = body.student_id;
+      }
+      if (action === "director_bind_tag") {
+        if (typeof body.uid !== "string") return fail("invalid");
+        if (body.replace === true) args.p_action = "director_replace_tag";
+        const uid = body.uid.replace(/[: -]/g,"").toUpperCase();
+        if (!/^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/.test(uid)) return fail("invalid");
+        args.p_uid = uid;
+      }
+      if (action === "director_guardian_code" || action === "director_vehicle_code") {
+        for (let attempt=0; attempt<5; attempt++) {
+          const code = randomCode();
+          // The published guardian and vehicle clients redeem four characters via the STAP namespace.
+          args.p_code_hash = hex(await crypto.subtle.sign("HMAC",signer,encoder.encode("schooltap-short-code/v1/STAP"+code)));
+          const result = await rpc("director_ops",args);
+          if (result.error === "collision") continue;
+          return success(result.error ? result : {...result,code});
+        }
+        return fail("unavailable");
+      }
+      return success(await rpc("director_ops",args));
     }
     if (!Object.hasOwn(ownerFields,action) || !allowFields(body,ownerFields[action])) return fail("invalid");
     const claims = bearer ? parseSession(bearer) : null;

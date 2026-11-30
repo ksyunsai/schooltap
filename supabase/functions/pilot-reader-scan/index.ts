@@ -1,5 +1,4 @@
 const allowedOrigin = 'https://ksyunsai.github.io';
-const school = 'ST-PILOT-D9BA56A6E736';
 const headers = {
   'Access-Control-Allow-Origin': allowedOrigin,
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -36,34 +35,45 @@ Deno.serve(async (request) => {
     body = JSON.parse(new TextDecoder().decode(buf.subarray(0,size)));
   } catch { return reply(400, {status:'invalid'}); }
   finally { reader.releaseLock(); }
-  if (!body || typeof body !== 'object' || Object.keys(body).length !== 3 ||
+  const statusOnly = body && body.action === 'status' && Object.keys(body).length === 1;
+  if (!statusOnly && (!body || typeof body !== 'object' || Object.keys(body).length !== 3 ||
       typeof body.uid !== 'string' || !/^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/.test(body.uid) ||
       typeof body.request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.request_id) ||
-      !['PICKUP','DROPOFF'].includes(body.direction)) return reply(400,{status:'invalid'});
+      !['PICKUP','DROPOFF'].includes(body.direction))) return reply(400,{status:'invalid'});
   const base = Deno.env.get('SUPABASE_URL');
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!base || !key) return reply(503, {status:'unavailable'});
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(auth.slice(7)));
     const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2,'0')).join('');
-    const response = await fetch(new URL('/rest/v1/rpc/schooltap_pilot_record_scan',base), {
+    const rpc = statusOnly ? 'schooltap_vehicle_reader_status' : 'schooltap_vehicle_record_scan';
+    const args = statusOnly ? {p_hash:hash} : {p_hash:hash,p_uid:body.uid,p_request_id:body.request_id,p_direction:body.direction};
+    const response = await fetch(new URL('/rest/v1/rpc/'+rpc,base), {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(10000),
       headers:{apikey:key, Authorization:'Bearer '+key, 'Content-Type':'application/json'},
-      body:JSON.stringify({p_hash:hash,p_uid:body.uid,p_request_id:body.request_id,p_direction:body.direction}),
+      body:JSON.stringify(args),
     });
     if (!response.ok) return reply(503, {status:'unavailable'});
     const row = await response.json();
     if (row.status === 'denied') return reply(403, {status:'denied'});
+    if (row.status === 'invalid') return reply(400, {status:'invalid'});
+    if (statusOnly) {
+      if (row.status !== 'ok' || typeof row.school_id !== 'string' || typeof row.vehicle_id !== 'string') return reply(503,{status:'unavailable'});
+      return reply(200, {status:'ok', school_id:row.school_id, school_name:row.school_name, vehicle_id:row.vehicle_id,
+        sender_configured:Boolean(Deno.env.get('SCHOOLTAP_FCM_SERVICE_ACCOUNT_JSON')?.trim())});
+    }
     if (row.status === 'unknown_tag' || row.status === 'duplicate') return reply(200,{status:row.status});
     if (row.status !== 'saved' || !['BOARD','ALIGHT'].includes(row.event) ||
-        !Number.isSafeInteger(row.at) || typeof row.ride_id !== 'string') return reply(503, {status:'unavailable'});
+        !Number.isSafeInteger(row.at) || typeof row.ride_id !== 'string' ||
+        typeof row.school_id !== 'string' || typeof row.vehicle_id !== 'string') return reply(503, {status:'unavailable'});
+    if (row.has_guardian === false) return reply(200, {status:'saved',event:row.event,at:row.at,push:'not_linked'});
     let push = 'pending';
     if (Date.now()-row.at < 10*60_000) {
       try {
         const dispatch = await fetch(new URL('/functions/v1/guardian-reader-tap',base), {
           method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
           headers:{Authorization:auth,'Content-Type':'application/json'},
-          body:JSON.stringify({action:'tap',school_id:school,vehicle_id:'BUS-01',ride_id:row.ride_id}),
+          body:JSON.stringify({action:'tap',school_id:row.school_id,vehicle_id:row.vehicle_id,ride_id:row.ride_id}),
         });
         if (dispatch.ok) push='accepted';
         await dispatch.body?.cancel();

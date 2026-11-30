@@ -1,10 +1,10 @@
 (() => {
   'use strict';
-  const school = 'ST-PILOT-D9BA56A6E736';
-  const vehicle = 'BUS-01';
+  const params = new URLSearchParams(location.search);
+  const expectedSchool = params.get('schoolId');
   const functions = 'https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/';
-  const storagePrefix = 'schooltap.pilot.vehicle.v2.' + school + '.' + vehicle + '.';
-  const en = new URLSearchParams(location.search).get('lang') === 'en';
+  const storagePrefix = 'schooltap.pilot.vehicle.v2.' + (expectedSchool || 'reader') + '.BUS-01.';
+  const en = params.get('lang') === 'en';
   const t = (ko, eng) => en ? eng : ko;
   const root = document.getElementById('root');
   if (!root || root.querySelector('.pilot-terminal')) return;
@@ -19,8 +19,9 @@
   root.replaceChildren(terminal);
   const el = selector => terminal.querySelector(selector);
   const display = text => { el('output').textContent = text; };
-  el('h1').textContent = t('테스트 차량 · 1호차', 'Pilot reader · Bus 1');
-  el('label[for=pilot-auth]').textContent = t('차량 인증코드', 'Vehicle code');
+  const title = t('차량 단말기', 'Vehicle reader');
+  el('h1').textContent = title;
+  el('label[for=pilot-auth]').textContent = t('차량 연결코드', 'Vehicle code');
   el('input').placeholder = t('운영 앱에서 발급한 코드', 'Code from Operations');
   el('button[type=submit]').textContent = t('차량 연결', 'Connect vehicle');
   el('label[for=pilot-direction]').textContent = t('운행 방향', 'Run direction');
@@ -28,8 +29,8 @@
   el('option[value=DROPOFF]').textContent = t('하원', 'Drop-off');
   el('[data-retry]').textContent = t('마지막 태그 재확인', 'Retry last scan');
   el('[data-leave]').textContent = t('차량 연결 해제', 'Disconnect vehicle');
-  el('.pilot-note').textContent = t('등록된 테스트 키링을 읽습니다. NFC를 켜고 이 화면을 열어 두세요.',
-    'Enable NFC and keep this screen open to scan the registered test keyring.');
+  el('.pilot-note').textContent = t('NFC를 켜고 이 화면에서 학생 키링을 읽어 주세요.',
+    'Enable NFC and keep this screen open to scan student keyrings.');
   let credentials = null, poll = null, pending = null, busy = false, session = 0;
   const remembered = new Map();
   function store(which, value) {
@@ -77,6 +78,7 @@
     if (poll) poll.abort();
     credentials = null; poll = null; pending = null; busy = false;
     store('credential',null); store('device',null);
+    el('h1').textContent = title;
     update();
     display(t('차량 연결을 해제했습니다.', 'Vehicle disconnected.'));
   }
@@ -94,9 +96,18 @@
         token = result.credential;
       }
       if (!/^stv1_[0-9a-f]{64}$/.test(token)) throw new Error('credential');
-      const result = await post('guardian-reader-tap',{action:'check',school_id:school,vehicle_id:vehicle},token);
+      const result = await post('pilot-reader-scan',{action:'status'},token);
       if (result.status !== 'ok') throw new Error('check');
       if (seq !== session) return;
+      if (expectedSchool && result.school_id !== expectedSchool) {
+        store('credential',null);
+        display(t('이 링크의 학원과 차량 코드의 학원이 다릅니다. 차량에 배정된 학원의 링크와 코드를 확인하세요.',
+          'The link and vehicle code belong to different schools. Check the assigned school.'));
+        return;
+      }
+      const label = result.school_name || t('테스트 학원', 'Pilot school');
+      const vehicle = result.vehicle_id === 'BUS-01' ? t('1호차', 'Bus 1') : result.vehicle_id;
+      el('h1').textContent = label + ' · ' + vehicle;
       credentials=token; store('credential',token); el('input').value='';
       display(result.sender_configured === false ? t('연결됨 · 푸시 설정을 확인하세요.', 'Connected · check push settings.') : t('차량이 연결되었습니다.', 'Vehicle connected.'));
     } catch (err) {
@@ -119,14 +130,14 @@
       if (result.status === 'saved' && ['BOARD','ALIGHT'].includes(result.event)) {
         const event = result.event === 'BOARD' ? t('승차', 'Boarding') : t('하차', 'Exit');
         attempt.saved = true;
-        const done = result.push === 'accepted';
-        if (done) pending = null;
-        display(event+(done ? t(' 기록 완료 · 보호자 알림 요청 접수', ' saved · notification request accepted')
+        if (result.push !== 'pending') pending = null;
+        display(event+(result.push === 'not_linked' ? t(' 기록 완료 · 연결된 보호자 없음', ' saved · no guardian linked')
+          : result.push === 'accepted' ? t(' 기록 완료 · 보호자 알림 요청 접수', ' saved · notification request accepted')
           : t(' 기록 완료 · 보호자 알림 재확인 필요', ' saved · retry the notification request')));
       } else if (result.status === 'duplicate') {
         pending=null; display(t('3분 이내에 이미 태그했습니다.', 'Already scanned within three minutes.'));
       } else if (result.status === 'unknown_tag') {
-        pending=null; display(t('등록된 테스트 키링을 사용해 주세요.', 'Scan the registered test keyring.'));
+        pending=null; display(t('이 차량에 등록된 학생 키링을 사용해 주세요.', 'Scan a student keyring registered for this vehicle.'));
       } else { throw new Error('response'); }
     } catch (err) {
       if (seq !== session) return;

@@ -55,5 +55,45 @@ test('pilot scan records one event, scopes the credential and enforces the three
     assert.ok(stamps.every(row=>row.dated));
     await db.exec("update schooltap_guardian_reader_private.credential set revoked_at=now(); set role service_role");
     assert.equal((await scan()).status,'denied');
+    await db.exec(`reset role;
+      create schema schooltap_hq_private;
+      create schema schooltap_guardian;
+      create table schooltap_hq_private.schools(id uuid primary key,name text);
+      create table schooltap_guardian.links(school_id text,student_id text);
+      grant usage on schema schooltap_hq_private, schooltap_guardian to service_role;
+      grant select on schooltap_hq_private.schools, schooltap_guardian.links to service_role;`);
+    await db.exec(await readFile(new URL('../hq-reader-scan.sql',import.meta.url),'utf8'));
+    const first=randomUUID(),second=randomUUID(), academy='ST-HQ-'+first, neighbor='ST-HQ-'+second;
+    await db.query("insert into schooltap_hq_private.schools values($1,'Alpha'),($2,'Beta')",[first,second]);
+    await db.query(`insert into public.schooltap_students(id,school_id,route_id,name_ko,nfc_uid)
+      values('a',$1,'BUS-01','Alex','AABBCCDD'),('b',$2,'BUS-01','Bo','AABBCCDD'),
+        ('c',$1,'BUS-02','Casey','11223344')`,[academy,neighbor]);
+    await db.query(`insert into schooltap_guardian_reader_private.credential(secret_hash,school_id,vehicle_id,expires_at)
+      values(repeat('c',64),$1,'BUS-01',now()+interval '1 hour')`,[academy]);
+    const newScan=async(params)=> (await db.query('select public.schooltap_vehicle_record_scan($1,$2,$3,$4) r',params)).rows[0].r;
+    const scope=async(params)=>(await db.query('select public.schooltap_vehicle_reader_status($1) r',params)).rows[0].r;
+    const actual=['c'.repeat(64),'AABBCCDD',randomUUID(),'PICKUP'];
+    for (const role of ['anon','authenticated']) {
+      await db.exec('set role '+role);
+      await assert.rejects(newScan(actual)); await assert.rejects(scope([actual[0]]));
+      await db.exec('reset role');
+    }
+    await db.exec('set role service_role');
+    assert.deepEqual(await scope([actual[0]]),{status:'ok',school_id:academy,school_name:'Alpha',vehicle_id:'BUS-01'});
+    assert.equal((await newScan([actual[0],'11223344',randomUUID(),'PICKUP'])).status,'unknown_tag');
+    const saved=await newScan(actual);
+    assert.equal(saved.status,'saved'); assert.equal(saved.event,'BOARD'); assert.equal(saved.school_id,academy);
+    assert.equal(saved.has_guardian,false);
+    assert.deepEqual(await newScan(actual),saved);
+    assert.equal((await newScan([actual[0],actual[1],actual[2],'DROPOFF'])).status,'invalid');
+    assert.equal((await newScan([actual[0],actual[1],randomUUID(),'PICKUP'])).status,'duplicate');
+    await db.exec('reset role');
+    assert.equal((await db.query('select count(*)::int n from public.schooltap_ride_logs where student_id=$1',['b'])).rows[0].n,0);
+    await db.query('insert into schooltap_guardian.links values($1,$2)',[academy,'a']);
+    await db.exec("update public.schooltap_students set last_tap_ms=0 where id='a'; set role service_role");
+    const off=await newScan([actual[0],actual[1],randomUUID(),'DROPOFF']);
+    assert.equal(off.event,'ALIGHT'); assert.equal(off.has_guardian,true);
+    await db.exec("reset role; update schooltap_guardian_reader_private.credential set revoked_at=now(); set role service_role");
+    assert.equal((await newScan(actual)).status,'denied'); assert.equal((await scope([actual[0]])).status,'denied');
   } finally { await db.close(); }
 });

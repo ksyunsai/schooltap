@@ -14,15 +14,17 @@
     const params = new URLSearchParams(location.search);
     const role = (params.get('role') || params.get('mode') || '').toUpperCase();
     const lang = params.get('lang');
-    if (params.get('guardianPilot') === '1' && role === 'READER' &&
-        params.get('schoolId') === 'ST-PILOT-D9BA56A6E736') {
+    const school = params.get('schoolId') || '';
+    const academy = /^ST-HQ-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(school);
+    if (role === 'READER' && (academy ||
+        (params.get('guardianPilot') === '1' && school === 'ST-PILOT-D9BA56A6E736'))) {
       // Keep this URL so the installed Android reader can attach its NFC bridge.
       const styles = document.createElement('link');
       styles.rel = 'stylesheet';
       styles.href = './pilot-reader/style.css';
       document.head.append(styles);
       const terminal = document.createElement('script');
-      terminal.src = './pilot-reader/app.js';
+      terminal.src = './pilot-reader/app.js?v=2';
       terminal.onerror = () => {
         document.getElementById('root').textContent = lang === 'en'
           ? 'Could not load the reader. Refresh when connected.'
