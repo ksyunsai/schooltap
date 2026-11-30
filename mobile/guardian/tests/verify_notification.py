@@ -19,15 +19,25 @@ def screen():
 
 
 def tap_matching(predicate):
-    for _ in range(8):
-        for node in screen().iter("node"):
-            if not predicate(node):
+    for _ in range(14):
+        tree = screen()
+        # A freshly booted Pixel image can show its launcher's ANR over the target activity.
+        # Dismiss only that OS dialog. An ANR from SchoolTap still fails the test with diagnostics.
+        launcher_anr = any(n.get("resource-id") == "android:id/alertTitle"
+                           and n.get("text", "").startswith("Pixel Launcher isn")
+                           for n in tree.iter("node"))
+        for node in tree.iter("node"):
+            close_launcher = launcher_anr and node.get("resource-id") == "android:id/aerr_close"
+            if not (close_launcher or predicate(node)):
                 continue
             bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
             if bounds:
                 left, top, right, bottom = map(int, bounds.groups())
                 if right > left and bottom > top:
                     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+                    if close_launcher:
+                        adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+                        break
                     return
         time.sleep(0.5)
     focus = [line.strip() for line in adb("shell", "dumpsys", "window").splitlines()
