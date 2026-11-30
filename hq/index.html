@@ -8,7 +8,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://vhwdxgpnubmieytjuaaw.supabase.co; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>스쿨탭 본사 관리</title>
   <link rel="stylesheet" href="./styles.css">
-  <script defer src="./app.js?v=2"></script>
+  <script defer src="./app.js?v=3"></script>
 </head>
 <body>
   <header class="top"><div class="top-inner">
@@ -34,6 +34,7 @@
         <button class="primary full" type="submit">이메일 확인</button>
         <button id="send-email-again" class="quiet full" type="button">새 인증 메일 받기</button>
       </form>
+      <p id="mail-wait" class="muted" hidden></p>
       <p id="login-message" class="notice" role="status" hidden></p>
     </section>
     <section id="workspace" hidden aria-labelledby="main-title">

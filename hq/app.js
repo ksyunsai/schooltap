@@ -20,7 +20,11 @@ let firstLogin = false;
 let mailAddress = "";
 let mailType = "email";
 const verificationKey = "schooltap.hq.mail-verification";
+const sendCooldownKey = "schooltap.hq.mail-next-request";
+let nextMailRequest = 0;
+try { nextMailRequest = Number(localStorage.getItem(sendCooldownKey)) || 0; } catch { /* In-memory cooldown still applies. */ }
 const callback = new URL(location.href).searchParams.get("code");
+const passwordLoginRequested = new URL(location.href).searchParams.get("login") === "1";
 if (location.search || location.hash) history.replaceState(null, "", location.pathname);
 
 function notice(id, message = "", error = false) {
@@ -69,9 +73,11 @@ function lock(message = "") {
 }
 
 class RequestError extends Error {
-  constructor(status, code) {
+  constructor(status, code, retryAfter = null) {
     super(code);
     this.status = status;
+    const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
+    this.retryAt = seconds ? Date.now() + seconds * 1000 : Date.parse(retryAfter || "");
   }
 }
 
@@ -86,7 +92,7 @@ async function request(path, body, token) {
   });
   const data = await response.json().catch(() => null);
   if (generation !== pageGeneration) throw new Error("page_left");
-  if (!response.ok) throw new RequestError(response.status, data?.error || "request_failed");
+  if (!response.ok) throw new RequestError(response.status, data?.error_code || data?.error || "request_failed", response.headers.get("Retry-After"));
   return data;
 }
 
@@ -131,11 +137,40 @@ function friendly(error, fallback) {
   return "서버 응답을 확인하지 못했습니다. 연결 상태를 확인하고 새로고침해 주세요.";
 }
 
+function verificationMessage(error) {
+  if (error.message === "otp_expired" || error.message === "flow_state_expired")
+    return "이 인증의 유효시간이 지났습니다. 본사 연결을 마쳤다면 비밀번호로 로그인하세요. 처음 연결 중이라면 가장 최근 메일을 확인하세요.";
+  if (error.message === "bad_code_verifier" || error.message === "flow_state_not_found")
+    return "이 링크와 일치하는 인증 요청을 찾지 못했습니다. 메일을 요청한 브라우저에서 가장 최근에 받은 링크를 사용해 주세요.";
+  if ([400, 401, 403, 422].includes(error.status))
+    return "인증을 확인할 수 없습니다. 이메일과 가장 최근에 받은 링크 또는 인증번호를 확인해 주세요.";
+  return friendly(error);
+}
+
+function setMailCooldown(until) {
+  nextMailRequest = Math.max(nextMailRequest, until);
+  try { localStorage.setItem(sendCooldownKey, String(nextMailRequest)); } catch { /* In-memory fallback. */ }
+  updateMailControls();
+}
+
+function updateMailControls() {
+  const seconds = Math.max(0, Math.ceil((nextMailRequest - Date.now()) / 1000));
+  byId("send-email-again").disabled = byId("existing-email").disabled = busy || seconds > 0;
+  byId("login-submit").disabled = busy || (firstLogin && seconds > 0);
+  const wait = byId("mail-wait");
+  wait.hidden = !seconds || !firstLogin;
+  if (!wait.hidden) {
+    const duration = seconds >= 60 ? Math.ceil(seconds / 60) + "분" : seconds + "초";
+    wait.textContent = "이 브라우저의 재요청 대기 " + duration + " · 이미 받은 메일은 확인할 수 있습니다.";
+  }
+}
+
 function controls() {
   document.querySelectorAll("button, input").forEach(control => { control.disabled = busy; });
   byId("director-label").disabled = busy || loadFailed || !selected;
   byId("issue-form").querySelector("button").disabled = busy || loadFailed || !selected;
   document.querySelectorAll(".entry-action").forEach(control => { control.disabled = busy || loadFailed; });
+  updateMailControls();
 }
 
 async function run(action) {
@@ -277,6 +312,7 @@ function setLoginMode(first) {
   byId("password").minLength = first ? 8 : 1;
   byId("password").value = "";
   byId("email-proof").value = "";
+  updateMailControls();
 }
 
 function showVerification(email, type) {
@@ -289,9 +325,10 @@ function showVerification(email, type) {
   byId("existing-email").hidden = true;
   byId("resume-email").hidden = true;
   byId("verify-form").hidden = false;
-  byId("switch-login").textContent = "로그인으로 돌아가기";
+  byId("switch-login").textContent = "비밀번호로 로그인";
   byId("password").value = "";
   byId("email-proof").value = "";
+  updateMailControls();
 }
 
 async function openWorkspace(data) {
@@ -324,6 +361,9 @@ function clearMail() {
 }
 
 async function requestMail(email, password) {
+  if (Date.now() < nextMailRequest) { updateMailControls(); return; }
+  setMailCooldown(Date.now() + 60000);
+  notice("login-message");
   const verifier = Array.from(crypto.getRandomValues(new Uint8Array(36)), byte => byte.toString(16).padStart(2,"0")).join("");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
@@ -334,14 +374,25 @@ async function requestMail(email, password) {
   // Access and refresh tokens always remain in memory. S256's short-lived verifier
   // bridges this browser's tabs when the user opens the email in a new tab.
   const record = {verifier, email, type, until: Date.now() + 30 * 60 * 1000};
-  const response = await request("/auth/v1/" + path + "?redirect_to=" + encodeURIComponent(redirect), {
-    ...fields, code_challenge: challenge, code_challenge_method: "s256"
-  });
+  let response;
+  try {
+    response = await request("/auth/v1/" + path + "?redirect_to=" + encodeURIComponent(redirect), {
+      ...fields, code_challenge: challenge, code_challenge_method: "s256"
+    });
+  } catch (error) {
+    if (error.status === 429) {
+      setMailCooldown(Number.isFinite(error.retryAt) ? error.retryAt : Date.now() + 60000);
+      notice("login-message", "서버가 메일 발송을 제한해 이번 메일은 발송되지 않았습니다. 이미 본사에 연결한 계정은 비밀번호로 로그인하세요.", true);
+    } else {
+      notice("login-message", friendly(error), true);
+    }
+    return;
+  }
   try { localStorage.setItem(verificationKey, JSON.stringify(record)); } catch { /* Manual verification remains available. */ }
   showVerification(email, type);
   notice("login-message", response?.access_token
     ? "계정이 준비됐습니다. 본인 확인을 위해 아래의 ‘새 인증 메일 받기’를 눌러 주세요."
-    : "메일함을 확인해 주세요. 메일이 도착하지 않으면 잠시 뒤 새 인증 메일을 받을 수 있습니다.");
+    : "인증 메일을 요청했습니다. 스팸함도 확인하고 가장 최근 메일을 사용해 주세요.");
 }
 
 function verificationBody(raw) {
@@ -384,10 +435,6 @@ async function finishMail(data, email) {
   byId("email").value = email;
   byId("email-proof").value = "";
   await openWorkspace(data);
-  if (!session) {
-    setLoginMode(true);
-    notice("login-message", "이메일은 확인됐습니다. 본사 첫 연결이 남아 있다면 ‘기존 계정으로 인증 메일 받기’를 이용하세요.", true);
-  }
 }
 
 byId("switch-login").addEventListener("click", () => {
@@ -427,8 +474,7 @@ byId("verify-form").addEventListener("submit", event => {
       const data = await request("/auth/v1/verify", body);
       await finishMail(data, mailAddress);
     } catch (error) {
-      const message = [400,401,403].includes(error.status) ? "메일 인증이 만료됐거나 이미 사용됐습니다. 새 인증 메일을 받아 주세요." : friendly(error);
-      notice("login-message", message, true);
+      notice("login-message", verificationMessage(error), true);
     }
   });
 });
@@ -453,6 +499,7 @@ byId("login-form").addEventListener("submit", event => {
     }
     byId("password").value = "";
     await openWorkspace(data);
+    if (session && pendingMail()?.email.toLowerCase() === email.toLowerCase()) clearMail();
   });
 });
 
@@ -547,6 +594,7 @@ byId("copy-code").addEventListener("click", async () => {
 });
 
 setInterval(() => {
+  if (!session && !byId("login").hidden) updateMailControls();
   if (codeExpiry && codeExpiry <= Date.now()) {
     byId("code-dialog").close();
     notice("workspace-message", "표시 중이던 코드가 만료됐습니다. 새 코드를 발급할 수 있습니다.");
@@ -559,11 +607,18 @@ setInterval(() => {
 }, 1000);
 
 window.addEventListener("pagehide", () => { pageGeneration++; lock(); });
+window.addEventListener("storage", event => {
+  if (event.key === sendCooldownKey) {
+    nextMailRequest = Number(event.newValue) || 0;
+    updateMailControls();
+  }
+});
 function resumeVerification() {
   const pending = pendingMail();
   if (pending) {
     byId("email").value = pending.email;
-    showVerification(pending.email, pending.type);
+    if (passwordLoginRequested) setLoginMode(false);
+    else showVerification(pending.email, pending.type);
   }
 }
 window.addEventListener("pageshow", event => { if (event.persisted) resumeVerification(); });
@@ -571,8 +626,7 @@ if (callback && /^[a-zA-Z0-9_-]{16,160}$/.test(callback)) {
   run(async () => {
     try { await exchangeMailCode(callback); }
     catch (error) {
-      notice("login-message", [400,401,403].includes(error.status)
-        ? "이 주소의 인증 시간이 지났거나 이미 사용됐습니다. 새 인증 메일을 받아 주세요." : friendly(error), true);
+      notice("login-message", verificationMessage(error), true);
     }
   });
 } else {
