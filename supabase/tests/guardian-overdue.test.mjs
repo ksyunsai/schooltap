@@ -169,3 +169,52 @@ test('transient FCM failure retries the same event, and obsolete proofs cannot c
     }
   }
 });
+
+test('deployed overdue adapter serializes an app-owned FCM HTTP v1 message for the correct family', async t => {
+  const f=await fixture(t), phone=await f.device('en');
+  await f.age(await f.board(),62*minute);
+  const [wake]=await f.reserve();
+  const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',modulusLength:2048,
+    publicExponent:new Uint8Array([1,0,1])},true,['sign','verify']);
+  const pem=Buffer.from(await crypto.subtle.exportKey('pkcs8',keys.privateKey)).toString('base64');
+  const env={SUPABASE_URL:'https://school-test.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-only',
+    SCHOOLTAP_FCM_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:'test-school',client_email:'qa@test-school.iam.gserviceaccount.com',
+      private_key:'-----BEGIN PRIVATE KEY-----\n'+pem+'\n-----END PRIVATE KEY-----'})};
+  const originalDeno=globalThis.Deno, originalFetch=globalThis.fetch, packets=[];
+  let endpoint;
+  try {
+    globalThis.Deno={env:{get:key=>env[key]},serve:entry=>{endpoint=entry;}};
+    globalThis.fetch=async (url,init)=>{
+      const path=new URL(url);
+      if (path.hostname==='school-test.invalid') {
+        assert.equal(init.headers.apikey,env.SUPABASE_SERVICE_ROLE_KEY);
+        const name=path.pathname.replace('/rest/v1/rpc/','');
+        return Response.json(await f.rpc(name,JSON.parse(init.body)));
+      }
+      if(path.href==='https://oauth2.googleapis.com/token') {
+        assert.equal(init.method,'POST');
+        return Response.json({access_token:'fixture-oauth',expires_in:3600});
+      }
+      assert.equal(path.href,'https://fcm.googleapis.com/v1/projects/test-school/messages:send');
+      assert.equal(init.headers.Authorization,'Bearer fixture-oauth');
+      packets.push(JSON.parse(init.body).message);
+      return Response.json({name:'projects/test-school/messages/fixture'});
+    };
+    await import('../functions/guardian-overdue/index.ts');
+    assert.equal((await f.request(endpoint,wake)).status,204);
+    assert.equal((await f.request(endpoint,wake)).status,403);
+    assert.equal(packets.length,1);
+    const [message]=packets;
+    assert.equal(message.token,phone.token);
+    assert.equal(message.android.restricted_package_name,'kr.schooltap.parent');
+    assert.equal(message.android.priority,'HIGH');
+    assert.ok(parseInt(message.android.ttl,10)>0 && parseInt(message.android.ttl,10)<=780);
+    assert.deepEqual(message.data,{v:'1',event:'NO_ALIGHT_1H',event_id:hash('SchoolTap/no-alight/v1/'+wake.event_id),
+      lang:'en',binding_id:phone.id,child_ref:hash(phone.id+':'+f.child)});
+    assert.equal(message.notification,undefined);
+  } finally {
+    globalThis.fetch=originalFetch;
+    if (originalDeno===undefined) delete globalThis.Deno;
+    else globalThis.Deno=originalDeno;
+  }
+});
