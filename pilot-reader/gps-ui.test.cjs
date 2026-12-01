@@ -195,7 +195,7 @@ test('both production HTML entry points load the same GPS reader and authenticat
       sessionStorage:{getItem(){},setItem(){},removeItem(){}},
       fetch:async (url,opts)=>{
         assert.equal(opts.headers.Authorization,'Bearer '+token);
-        if(url.endsWith('/pilot-reader-scan')) return Response.json({status:'ok',school_id:school,vehicle_id:'BUS-01'});
+        if(url.endsWith('/pilot-reader-scan')) return Response.json({status:'ok',school_id:school,vehicle_id:scoped?'BUS-02':'BUS-01'});
         assert.ok(url.endsWith('/vehicle-gps'));
         const body=JSON.parse(opts.body);
         if (body.action==='current') return Response.json({status:'ok',state:'idle'});
@@ -209,6 +209,7 @@ test('both production HTML entry points load the same GPS reader and authenticat
     el('form').onsubmit({preventDefault(){}});
     await flush();
     assert.equal(el('[data-controls]').hidden,false);
+    assert.match(el('h1').textContent,scoped?/2호차/:/Bus 1/);
     el('[data-trip-start]').onclick();
     success({timestamp:Date.now(),coords:{latitude:37,longitude:127,accuracy:8}});
     await flush();

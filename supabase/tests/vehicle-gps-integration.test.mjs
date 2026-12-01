@@ -17,7 +17,7 @@ async function makeFixture(t) {
   const query = async (statement, args = []) => (await db.query(statement, args)).rows;
   const value = async (statement, args = []) => (await query(statement, args))[0].value;
   await db.exec(academyBootstrap);
-  for (const file of [...academyMigrations, 'guardian-dashboard.sql', 'vehicle-gps.sql', 'vehicle-trip-recovery.sql']) {
+  for (const file of [...academyMigrations, 'guardian-dashboard.sql', 'vehicle-gps.sql', 'vehicle-trip-recovery.sql', 'academy-fleet.sql', 'academy-bus-labels.sql', 'family-approach.sql', 'guardian-overdue.sql']) {
     await db.exec(await readFile(new URL('../' + file, import.meta.url), 'utf8'));
   }
   const owner = randomUUID(), session = randomUUID();
@@ -50,11 +50,13 @@ async function makeFixture(t) {
     assert.ok(result.credential);
     return hash(result.credential);
   }
-  async function enroll(director, child, code, lang = 'ko') {
+  async function enroll(director, child, code, lang = 'ko', installation = code, vehicle = null) {
     const kind = child ? 'guardian' : 'vehicle';
-    const issued = await ops(director, 'director_' + kind + '_code', null, child, code);
+    const issued = vehicle ? await rpc('schooltap_hq_director_fleet',{p_hash:director,
+      p_action:'director_vehicle_code',p_vehicle_id:vehicle,p_code_hash:hash(code)})
+      : await ops(director, 'director_' + kind + '_code', null, child, code);
     assert.ok(issued.expires_at, JSON.stringify(issued));
-    const device = hash('synthetic/' + code), token = 'fixture-token-unused-' + code;
+    const device = hash('synthetic/' + installation), token = 'fixture-token-unused-' + installation;
     const result = await value('select schooltap_pilot_short_redeem($1,$2,$3,$4,$5,$6,$7) as value',
       [kind,hash(code),device,child ? null : hash('reader/' + code),child ? token : null,child ? lang : null,hash('test network')]);
     assert.ok(result.binding_id || result.credential, JSON.stringify(result));
@@ -131,7 +133,7 @@ test('real reader samples drive only the linked family’s approach alert and ob
   assert.equal(await f.finish(event.event_id,randomUUID(),true),false);
   // Simulate an Edge process disappearing after a send. Reclaim the original
   // event via the HTTP handler with an in-memory FCM sink, never a real sender.
-  await f.asFixtureOwner(() => f.query("update schooltap_gps_private.alerts set lease_until=now()-interval '1 second' where id=$1",[event.event_id]));
+  await f.asFixtureOwner(() => f.query("update schooltap_gps_private.family_approaches set lease_until=now()-interval '1 second' where event_id=$1",[event.event_id]));
   const sent = [];
   const edge = createVehicleGps({rpc:f.rpc, send:async (...args) => {sent.push(args); return 'sent';}});
   const httpSample = async (seconds,meters) => {
@@ -240,7 +242,7 @@ test('GPS gaps, unlinking and revoked vehicles do not create misleading stop eve
   assert.equal(deliveries.length,1,'a genuinely new trip can generate its own alert');
   const [{event_id,lease_id}] = deliveries;
   assert.equal(await f.finish(event_id,lease_id,false),true);
-  await f.asFixtureOwner(() => f.query("update schooltap_gps_private.alerts set lease_until=now()-interval '1 second' where id=$1",[event_id]));
+  await f.asFixtureOwner(() => f.query("update schooltap_gps_private.family_approaches set lease_until=now()-interval '1 second' where event_id=$1",[event_id]));
   await f.asFixtureOwner(() => f.query('update schooltap_guardian_reader_private.credential set revoked_at=now() where secret_hash=$1',[hash(reader)]));
   assert.equal((await fix(40,1900)).status,'denied');
   assert.deepEqual(await f.claim(reader,trip),[]);
@@ -306,4 +308,164 @@ test('trip recovery resumes only the bound vehicle and protects a reporting read
   assert.equal((await current(spare)).state,'idle');
   assert.equal((await replace(spare,latest.ticket)).status,'changed','old confirmation cannot reopen an ended run');
   assert.equal((await current('stv1_'+'0'.repeat(64))).http,403);
+});
+
+test('two buses, two family phones, three children: one approach per family and trip, individual tap receipts', async t => {
+  const f = await makeFixture(t), director=await f.academy('A'), otherDirector=await f.academy('B');
+  const fleet=(action,args={},auth=director)=>f.rpc('schooltap_hq_director_fleet',{p_hash:auth,p_action:action,...args});
+  const oldest=await f.child(director,'First sibling'), youngest=await f.child(director,'Second sibling');
+  const add={p_name:'Other child',p_stop:'East',p_request_id:randomUUID(),p_vehicle_id:'BUS-02'};
+  const third=(await fleet('director_add_student',add)).id;
+  assert.ok(third);
+  assert.equal((await fleet('director_add_student',add)).id,third);
+  const change=(student,from,to,auth)=>fleet('director_set_vehicle',{p_student_id:student,p_previous_vehicle:from,p_vehicle_id:to},auth);
+  assert.equal((await change(third,'BUS-02','BUS-01',otherDirector)).error,'not_found');
+  assert.equal((await change(third,'BUS-02','BUS-01')).vehicle_id,'BUS-01');
+  assert.equal((await change(third,'BUS-01','BUS-02')).vehicle_id,'BUS-02');
+  assert.equal((await change(third,'BUS-99','BUS-01')).error,'invalid');
+  const siblingPhone=await f.enroll(director,oldest,'A2G2','ko','family-one');
+  const alsoSiblingPhone=await f.enroll(director,youngest,'A2G3','ko','family-one');
+  const otherPhone=await f.enroll(director,third,'A2G4','en','family-two');
+  assert.deepEqual(siblingPhone,alsoSiblingPhone,'two invites preserve one installation and both links');
+  assert.deepEqual((await f.dashboard(siblingPhone)).children.map(c=>c.id).sort(),[oldest,youngest].sort());
+  assert.deepEqual((await f.dashboard(otherPhone)).children.map(c=>[c.id,c.vehicle_name]),[[third,'Bus 2']]);
+  const redeem=(code)=>f.value('select schooltap_pilot_short_redeem($1,$2,$3,$4,null,null,$5) as value',
+    ['vehicle',hash(code),hash('install/'+code),hash('reader/'+code),hash('network')]);
+  for (const [code,vehicle] of [['A2V2','BUS-01'],['A2V3','BUS-02'],['A2V4','BUS-02']]) {
+    assert.equal((await fleet('director_vehicle_code',{p_code_hash:hash(code),p_vehicle_id:vehicle})).vehicle_id,vehicle);
+  }
+  assert.ok((await redeem('A2V3')).error,'reissuing bus 2 invalidates only its outstanding code');
+  const one=await redeem('A2V2'), two=await redeem('A2V4');
+  assert.deepEqual([one.vehicle_id,two.vehicle_id],['BUS-01','BUS-02']);
+  for (const [id,tag] of [[oldest,'04010001'],[youngest,'04010002'],[third,'04020001']])
+    assert.equal((await fleet('director_bind_tag',{p_student_id:id,p_uid:tag})).id,id);
+  for (const [phone,child] of [[siblingPhone,oldest],[siblingPhone,youngest],[otherPhone,third]])
+    await f.stop(phone,child,latitude(0),lon);
+  const t1=randomUUID(),t2=randomUUID();
+  await f.start(one.credential,t1);
+  await f.start(two.credential,t2);
+  const base=Date.now()-70000;
+  const fix=(v,id,sec,meters)=>f.gps(v.credential,'sample',id,{p_at:base+sec*1000,p_lat:latitude(meters),p_lon:lon,p_accuracy:5});
+  const notices=[];
+  const edge=createVehicleGps({rpc:f.rpc,send:async (...packet)=>{notices.push(packet);return 'sent';}});
+  const sendAt=async(v,id,offset=20)=>{
+    const res=await edge(new Request('https://fixture.invalid/vehicle-gps',{method:'POST',headers:{Authorization:'Bearer '+v.credential,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'sample',trip_id:id,at:base+offset*1000,lat:latitude(1300),lon,accuracy:5})}));
+    assert.equal(res.status,200);
+  };
+  for(const [v,id] of [[one,t1],[two,t2]]) {
+    await fix(v,id,0,2190); await fix(v,id,10,1730);
+    await sendAt(v,id); await sendAt(v,id,25);
+  }
+  assert.deepEqual(notices.map(([target,event])=>[target.binding_id,event]),[
+    [siblingPhone.binding,'APPROACHING_10M'],[otherPhone.binding,'APPROACHING_10M']]);
+  for(const id of [oldest,youngest]) assert.equal((await f.state(siblingPhone,id)).state,'APPROACHING');
+  assert.equal((await f.state(otherPhone,third)).trip_id,t2);
+  assert.deepEqual(await f.claim(one.credential,t1),[]);
+  const scan=(v,tag)=>f.rpc('schooltap_vehicle_record_scan',{p_hash:hash(v.credential),p_uid:tag,p_request_id:randomUUID(),p_direction:'PICKUP'});
+  assert.equal((await scan(two,'04010001')).status,'unknown_tag');
+  assert.equal((await scan(one,'04020001')).status,'unknown_tag');
+  for(const [v,tag,family] of [[one,'04010001',siblingPhone],[one,'04010002',siblingPhone],[two,'04020001',otherPhone]]) {
+    const ride=await scan(v,tag);
+    assert.equal(ride.event,'BOARD');
+    const childId=tag==='04010001'?oldest:tag==='04010002'?youngest:third;
+    const targets=await f.query('select binding_id from public.schooltap_guardian_push_targets($1,$2)',[ride.school_id,childId]);
+    assert.deepEqual(targets,[{binding_id:family.binding}]);
+  }
+  assert.equal((await change(youngest,'BUS-01','BUS-02')).error,'on_board');
+  assert.deepEqual((await f.dashboard(siblingPhone)).children.map(c=>[c.status,c.rides.length]),[['ON_BOARD',1],['ON_BOARD',1]]);
+  assert.equal((await f.dashboard(otherPhone)).children[0].rides[0].vehicle_name,'Bus 2');
+  await f.asFixtureOwner(()=>f.query('update public.schooltap_students set last_tap_ms=0'));
+  for (const [v,tag] of [[one,'04010001'],[one,'04010002'],[two,'04020001']]) assert.equal((await scan(v,tag)).event,'ALIGHT');
+  assert.deepEqual((await f.dashboard(siblingPhone)).children.map(c=>c.rides.length),[2,2]);
+  await f.gps(one.credential,'end',t1);
+  const next=randomUUID(); await f.start(one.credential,next,'DROPOFF');
+  await fix(one,next,30,2180); await fix(one,next,40,1720); await sendAt(one,next,50);
+  assert.equal(notices.length,3,'new run again alerts the siblings’ phone once');
+  assert.notEqual(notices[0][2],notices[2][2]);
+  assert.equal((await f.rpc('schooltap_vehicle_trip_control',{p_hash:hash(two.credential),p_action:'current'})).trip_id,t2);
+  assert.ok((await fleet('director_dashboard')).rides.every(r=>['BUS-01','BUS-02'].includes(r.vehicle_id)));
+});
+
+test('family alert survives a worker timeout and removal of the first eligible sibling, with a single stable phone event ID',async t=>{
+  const f=await makeFixture(t), d=await f.academy('A');
+  const a=await f.child(d,'Sibling A'), b=await f.child(d,'Sibling B');
+  const phone=await f.enroll(d,a,'A4G2','ko','siblings');
+  await f.enroll(d,b,'A4G3','ko','siblings');
+  // A second independently linked phone still gets its own notification.
+  const second=await f.enroll(d,b,'A4G4','en','second');
+  for(const [p,id] of [[phone,a],[phone,b],[second,b]]) await f.stop(p,id,latitude(0),lon);
+  const reader=await f.enroll(d,null,'A4V2'), trip=randomUUID(); await f.start(reader,trip);
+  const base=Date.now()-55000;
+  const fix=(s,m)=>f.gps(reader,'sample',trip,{p_at:base+s*1000,p_lat:latitude(m),p_lon:lon,p_accuracy:5});
+  await fix(0,2200); await fix(10,1700);
+  const leased=await f.claim(reader,trip);
+  assert.equal(leased.length,2);
+  const first=leased.find(j=>j.binding_id===phone.binding), other=leased.find(j=>j.binding_id===second.binding);
+  assert.deepEqual(await f.claim(reader,trip),[]);
+  assert.equal(await f.finish(other.event_id,other.lease_id,true),true);
+  await f.query('delete from schooltap_guardian.links where device_id=$1 and student_id=$2',[phone.binding,first.child_id]);
+  await f.asFixtureOwner(()=>f.query("update schooltap_gps_private.family_approaches set lease_until=now()-interval '1 second' where event_id=$1",[first.event_id]));
+  const [again,...rest]=await f.claim(reader,trip);
+  assert.deepEqual(rest,[]);
+  assert.equal(again.event_id,first.event_id);
+  assert.notEqual(again.child_id,first.child_id);
+  assert.notEqual(again.lease_id,first.lease_id);
+  assert.equal(await f.finish(first.event_id,first.lease_id,true),false);
+  assert.equal(await f.finish(again.event_id,again.lease_id,true),true);
+  await fix(20,1300);
+  assert.deepEqual(await f.claim(reader,trip),[]);
+});
+
+test('a later sibling stop stays silent on the same run, and the same phone gets a new approach for a different bus',async t=>{
+  const f=await makeFixture(t), director=await f.academy('A'), siblings=await Promise.all(['a','b','c'].map(
+    name=>f.child(director,name)));
+  const [early,late,secondBusChild]=siblings;
+  assert.equal((await f.rpc('schooltap_hq_director_fleet',{p_hash:director,p_action:'director_set_vehicle',
+    p_student_id:secondBusChild,p_previous_vehicle:'BUS-01',p_vehicle_id:'BUS-02'})).vehicle_id,'BUS-02');
+  let phone;
+  for (const [i,id] of siblings.entries()) phone=await f.enroll(director,id,'A5G'+(i+2),'en','same-phone');
+  const r1=await f.enroll(director,null,'A5V2'), r2=await f.enroll(director,null,'A5V3','en','second-reader','BUS-02');
+  await f.stop(phone,early,latitude(0),lon); await f.stop(phone,late,latitude(-2300),lon);
+  await f.stop(phone,secondBusChild,latitude(0),lon);
+  const t1=randomUUID(),t2=randomUUID(); await f.start(r1,t1); await f.start(r2,t2);
+  const base=Date.now()-80000;
+  const fix=(reader,trip,s,m)=>f.gps(reader,'sample',trip,{p_at:base+s*1000,p_lat:latitude(m),p_lon:lon,p_accuracy:5});
+  for(const [reader,trip] of [[r1,t1],[r2,t2]]) {
+    await fix(reader,trip,0,2150); await fix(reader,trip,10,1700);
+  }
+  const [first]=await f.claim(r1,t1), [another]=await f.claim(r2,t2);
+  assert.equal(first.binding_id,phone.binding); assert.equal(another.binding_id,phone.binding);
+  assert.notEqual(first.event_id,another.event_id);
+  assert.equal(await f.finish(first.event_id,first.lease_id,true),true);
+  assert.equal(await f.finish(another.event_id,another.lease_id,true),true);
+  // The later stop enters the radius after the earlier alert was accepted.
+  await fix(r1,t1,35,200); await fix(r1,t1,55,-590);
+  assert.equal((await f.state(phone,late)).state,'APPROACHING');
+  assert.deepEqual(await f.claim(r1,t1),[]);
+
+  // The one-hour missing-exit reminder is a child-specific exception, including on one phone.
+  for(const [i,id] of [early,late].entries()) {
+    const tag='0403000'+i;
+    await f.rpc('schooltap_hq_director_fleet',{p_hash:director,p_action:'director_bind_tag',p_student_id:id,p_uid:tag});
+    const req=randomUUID();
+    const board=await f.rpc('schooltap_vehicle_record_scan',{p_hash:hash(r1),p_uid:tag,p_direction:'PICKUP',p_request_id:req});
+    assert.equal(board.event,'BOARD');
+    await f.asFixtureOwner(async()=>{
+      const [receipt]=await f.query('delete from schooltap_guardian_reader_private.pilot_requests where ride_id=$1 returning credential_id',[board.ride_id]);
+      const ms=Date.now()-3_602_000, newId='nfc-'+id+'-'+ms;
+      await f.query('update public.schooltap_ride_logs set id=$2,tagged_at_ms=$3 where id=$1',[board.ride_id,newId,ms]);
+      await f.query("update public.schooltap_students set active_session=jsonb_set(active_session,'{boardTimeMs}',to_jsonb($2::bigint)),last_tap_ms=$2 where id=$1",[id,ms]);
+      await f.query('insert into schooltap_guardian_reader_private.pilot_requests values($1,$2,$3)',[receipt.credential_id,req,newId]);
+    });
+  }
+  await f.asFixtureOwner(()=>f.query("insert into schooltap_overdue_private.config(endpoint,anon_jwt,enabled_at) values('https://test.invalid','fixture',now()-interval '2 hours')"));
+  const jobs=await f.asFixtureOwner(()=>f.query('select * from schooltap_overdue_private.reserve()'));
+  assert.equal(jobs.length,2);
+  const targets=[];
+  for(const job of jobs) {
+    const row=await f.rpc('schooltap_overdue_take',{p_event:job.event_id,p_hash:hash(job.proof)});
+    assert.equal(row.binding_id,phone.binding); targets.push(row.child_id);
+  }
+  assert.deepEqual(targets.sort(),[early,late].sort());
 });

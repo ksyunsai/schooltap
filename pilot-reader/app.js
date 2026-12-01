@@ -4,6 +4,8 @@
   const expectedSchool = params.get('schoolId');
   const functions = 'https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/';
   const namespace = 'schooltap.pilot.vehicle.v2.';
+  // One physical reader stores one active credential per academy. Retain the original storage key
+  // for installed readers; the authenticated status response determines the actual vehicle.
   const prefix = school => namespace + school + '.BUS-01.';
   const tokenPattern = /^stv1_[0-9a-f]{64}$/;
   let durable = true;
@@ -300,7 +302,8 @@
       if (seq !== session || before !== read('credential')) return;
       if (result.status !== 'ok' || !remember(token,result.school_id)) throw new Error('check');
       const label = result.school_name || t('테스트 학원', 'Pilot school');
-      const vehicle = result.vehicle_id === 'BUS-01' ? t('1호차', 'Bus 1') : result.vehicle_id;
+      const vehicle = result.vehicle_id === 'BUS-02' ? t('2호차', 'Bus 2') :
+        result.vehicle_id === 'BUS-01' ? t('1호차', 'Bus 1') : result.vehicle_id;
       el('h1').textContent = label + ' · ' + vehicle;
       credentials=token; gps?.connect(token); el('input').value='';
       display(result.sender_configured === false ? t('연결됨 · 푸시 설정을 확인하세요.', 'Connected · check push settings.') : t('차량이 연결되었습니다.', 'Vehicle connected.'));

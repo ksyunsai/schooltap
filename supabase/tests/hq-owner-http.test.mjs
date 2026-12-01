@@ -93,7 +93,7 @@ test("director operations derive the school from the bearer and issue codes acce
   const calls=[];
   let rpcResult={students:[],rides:[]};
   globalThis.fetch=async (url,opts)=>{
-    assert.equal(url.pathname,"/rest/v1/rpc/schooltap_hq_director_ops");
+    assert.equal(url.pathname,(JSON.parse(opts.body).p_vehicle_id || JSON.parse(opts.body).p_action === "director_dashboard") ? "/rest/v1/rpc/schooltap_hq_director_fleet" : "/rest/v1/rpc/schooltap_hq_director_ops");
     assert.equal(opts.headers.Authorization,"Bearer "+key);
     const args=JSON.parse(opts.body);
     assert.equal(args.p_hash,createHash("sha256").update(cap).digest("hex"));
@@ -126,6 +126,15 @@ test("director operations derive the school from the bearer and issue codes acce
       assert.match(code,/^[A-HJKMNP-Z2-9]{4}$/);
       assert.equal(calls.at(-1).p_code_hash,createHmac("sha256",key).update("schooltap-short-code/v1/STAP"+code).digest("hex"));
     }
+    for (const payload of [{action:"director_add_student",name:"Bus two",stop:"",request_id:request,vehicle_id:"BUS-02"},
+      {action:"director_vehicle_code",vehicle_id:"BUS-02"},
+      {action:"director_set_vehicle",student_id:student,vehicle_id:"BUS-02",previous_vehicle:"BUS-01"}]) {
+      assert.equal((await call(payload)).status,200);
+      assert.equal(calls.at(-1).p_vehicle_id,"BUS-02");
+    }
+    assert.equal(calls.at(-1).p_previous_vehicle,"BUS-01");
+    assert.equal((await call({action:"director_vehicle_code",vehicle_id:"BUS-99"})).status,400);
+    assert.equal((await call({action:"director_set_vehicle",student_id:student,vehicle_id:"BUS-02"})).status,400);
     rpcResult={error:"denied"};
     assert.equal((await call({action:"director_dashboard"})).status,403);
   } finally {

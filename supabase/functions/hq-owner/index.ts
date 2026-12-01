@@ -8,11 +8,11 @@ const ownerFields: Record<string, string[]> = {
   list: [], create_school: ["name"], issue_admin: ["school_id","label"], revoke: ["id","expected_status"],
 };
 const directorFields: Record<string, string[]> = {
-  director_dashboard: [], director_add_student: ["name","stop","request_id"],
+  director_dashboard: [], director_set_vehicle: ["student_id","vehicle_id","previous_vehicle"], director_add_student: ["name","stop","request_id"],
   director_bind_tag: ["student_id","uid"], director_guardian_code: ["student_id"], director_vehicle_code: [],
 };
 const errors: Record<string, number> = {
-  invalid:400, unauthorized:401, denied:403, not_found:404, conflict:409, rate_limited:429, unavailable:503,
+  invalid:400, unauthorized:401, denied:403, not_found:404, conflict:409, on_board:422, rate_limited:429, unavailable:503,
 };
 type Json = Record<string, unknown>;
 
@@ -134,12 +134,23 @@ export async function handle(req: Request) {
     if (action === "director_status" || Object.hasOwn(directorFields,action)) {
       const fields = directorFields[action] || [];
       const allowsReplace = action === "director_bind_tag" && Object.hasOwn(body,"replace");
-      if (!allowFields(body,allowsReplace ? [...fields,"replace"] : fields)
+      const vehicleField = (action === "director_add_student" || action === "director_vehicle_code") && Object.hasOwn(body,"vehicle_id");
+      const allowed = allowsReplace ? [...fields,"replace"] : vehicleField ? [...fields,"vehicle_id"] : fields;
+      if (!allowFields(body,allowed)
         || (allowsReplace && typeof body.replace !== "boolean")) return fail("invalid");
       if (!bearer || !/^sth1_[a-f0-9]{64}$/.test(bearer)) return fail("denied");
       const hash = hex(await crypto.subtle.digest("SHA-256",encoder.encode(bearer)));
       if (action === "director_status") return success(await rpc("director_status",{p_hash:hash}));
       const args: Json = {p_hash:hash,p_action:action};
+      if (vehicleField || action === "director_set_vehicle") {
+        if (body.vehicle_id !== "BUS-01" && body.vehicle_id !== "BUS-02") return fail("invalid");
+        args.p_vehicle_id = body.vehicle_id;
+      }
+      if (action === "director_set_vehicle") {
+        if (body.previous_vehicle !== "BUS-01" && body.previous_vehicle !== "BUS-02") return fail("invalid");
+        args.p_previous_vehicle = body.previous_vehicle;
+      }
+      const operation = vehicleField || action === "director_set_vehicle" || action === "director_dashboard" ? "director_fleet" : "director_ops";
       if (action === "director_add_student") {
         args.p_name = label(body.name,60);
         if (!args.p_name || typeof body.stop !== "string" || /[\x00-\x1f\x7f]/.test(body.stop)
@@ -148,7 +159,7 @@ export async function handle(req: Request) {
         args.p_stop = body.stop.trim();
         args.p_request_id = body.request_id;
       }
-      if (action === "director_guardian_code" || action === "director_bind_tag") {
+      if (action === "director_guardian_code" || action === "director_bind_tag" || action === "director_set_vehicle") {
         if (typeof body.student_id !== "string" || !body.student_id.startsWith("STU-")
           || !uuid.test(body.student_id.slice(4))) return fail("invalid");
         args.p_student_id = body.student_id;
@@ -165,13 +176,13 @@ export async function handle(req: Request) {
           const code = randomCode();
           // The published guardian and vehicle clients redeem four characters via the STAP namespace.
           args.p_code_hash = hex(await crypto.subtle.sign("HMAC",signer,encoder.encode("schooltap-short-code/v1/STAP"+code)));
-          const result = await rpc("director_ops",args);
+          const result = await rpc(operation,args);
           if (result.error === "collision") continue;
           return success(result.error ? result : {...result,code});
         }
         return fail("unavailable");
       }
-      return success(await rpc("director_ops",args));
+      return success(await rpc(operation,args));
     }
     if (!Object.hasOwn(ownerFields,action) || !allowFields(body,ownerFields[action])) return fail("invalid");
     const claims = bearer ? parseSession(bearer) : null;
