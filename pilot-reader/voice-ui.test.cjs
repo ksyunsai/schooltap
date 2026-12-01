@@ -28,14 +28,14 @@ function startReader({english = false, native = false, scans}) {
   const storage = new Map();
   const token = 'stv1_' + 'a'.repeat(64);
   const context = vm.createContext({
-    window, document:{getElementById:()=>root, createElement:()=>terminal},
+    window, document:{addEventListener(){},getElementById:()=>root, createElement:()=>terminal},
     location:{search:english?'?lang=en':''}, URLSearchParams, AbortController, TextDecoder, setTimeout,clearTimeout,
-    crypto:{randomUUID}, sessionStorage:{
+    crypto:{randomUUID}, sessionStorage:{getItem(){},removeItem(){}}, localStorage:{
       getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)
     },
     fetch:async (url,options)=>{
       const body = JSON.parse(options.body);
-      if(body.action==='status') return Response.json({status:'ok',school_id:'HQ',vehicle_id:'BUS-01'});
+      if(body.action==='bind') return Response.json({status:'ok',school_id:'HQ',vehicle_id:'BUS-01'});
       assert.equal(options.headers.Accept,'application/x-ndjson');
       assert.equal(options.headers.Authorization,'Bearer ' + token);
       return scans(body);

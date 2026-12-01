@@ -45,7 +45,18 @@ test("native pairing, rotation and unlink use only the matched installation", as
     assert.match(rpc, /schooltap_guardian_refresh$/);
     assert.equal(args.p_lang, "ko");
     assert.ok(!("p_code_hash" in args));
+    const resume = {action:"resume", deviceSecret:secret};
+    assert.deepEqual(await (await send(resume)).json(), {ok:true,binding_id:binding});
+    assert.match(rpc,/schooltap_guardian_resume$/);
+    assert.deepEqual(args,{p_secret_hash:hash(secret)});
+    assert.equal((await send({...resume, binding_id:binding})).status,400);
     rpcResult = null;
+    assert.equal((await (await send(resume)).json()).code,"device_unlinked");
+    rpcStatus = 503;
+    const offline = await send(resume);
+    assert.equal(offline.status,503);
+    assert.equal((await offline.json()).code,undefined);
+    rpcStatus = 200;
     assert.equal((await send(valid)).status, 403);
     rpcStatus = 409;
     assert.equal((await send(valid)).status, 409);

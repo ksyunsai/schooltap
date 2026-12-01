@@ -46,6 +46,7 @@ export async function handle(req: Request) {
   try { body = await parseBody(req); } catch { return response(400, { error: "Invalid request" }); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return response(400, { error: "Invalid request" });
   const { action, deviceSecret, pairCode, token, lang } = body;
+  const resume = action === "resume";
   const dashboard = action === "dashboard";
   const stop = action === "stop";
   if (stop) {
@@ -59,8 +60,8 @@ export async function handle(req: Request) {
     }
   }
   const needsToken = action === "pair" || action === "refresh";
-  if (!["pair", "refresh", "revoke", "dashboard", "stop"].includes(action) ||
-      (dashboard && Object.keys(body).some(key => key !== "action" && key !== "deviceSecret")) ||
+  if (!["pair", "refresh", "revoke", "dashboard", "stop", "resume"].includes(action) ||
+      ((dashboard || resume) && Object.keys(body).some(key => key !== "action" && key !== "deviceSecret")) ||
       typeof deviceSecret !== "string" || !capability.test(deviceSecret) ||
       (action === "pair" && (typeof pairCode !== "string" || !capability.test(pairCode) || pairCode === deviceSecret)) ||
       (needsToken && (typeof token !== "string" || !/^[\x21-\x7e]{16,4096}$/.test(token) ||
@@ -89,7 +90,10 @@ export async function handle(req: Request) {
     }
     if (action === "revoke") return response(200, { ok: true });
     const binding = await result.json();
-    if (binding === null) return response(403, { error: "Pairing expired or device unrecognized" });
+    if (binding === null) return response(403, {
+      error: "Pairing expired or device unrecognized",
+      ...(resume || dashboard || action === "refresh" ? { code: "device_unlinked" } : {}),
+    });
     if (stop) return binding.ok === true ? response(200, { ok: true }) :
       response(binding.error === "denied" ? 403 : 400, { error: "Stop unavailable" });
     if (dashboard) {

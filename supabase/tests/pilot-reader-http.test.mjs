@@ -21,6 +21,14 @@ test('pilot reader dispatches the saved event after the authenticated write and 
       if (pathname.startsWith('/rest/')) {
         assert.equal(options.headers.Authorization,'Bearer service-test');
         assert.match(payload.p_hash,/^[0-9a-f]{64}$/);
+        if (pathname.endsWith('/schooltap_vehicle_reader_bind')) {
+          assert.equal(payload.p_school,school);
+          return Response.json({status:'ok',school_id:school,vehicle_id:'BUS-01'});
+        }
+        if (pathname.endsWith('/schooltap_vehicle_reader_disconnect')) {
+          assert.deepEqual(Object.keys(payload),['p_hash']);
+          return Response.json({status:'ok'});
+        }
         if (pathname.endsWith('/schooltap_vehicle_reader_status')) {
           assert.equal(Object.keys(payload).length,1);
           return Response.json({status:'ok',school_id:school,vehicle_id:'BUS-01',school_name:'Test school'});
@@ -46,6 +54,11 @@ test('pilot reader dispatches the saved event after the authenticated write and 
   const status=await handler(new Request(base,{method:'POST',headers:{Authorization:'Bearer '+vehicle,'Content-Type':'application/json'},
     body:JSON.stringify({action:'status'})}));
   assert.equal((await status.json()).school_id,school);
+  const readerAction = body => handler(new Request(base,{method:'POST', headers:{
+    Authorization:'Bearer '+vehicle,'Content-Type':'application/json'},body:JSON.stringify(body)}));
+  assert.equal((await (await readerAction({action:'bind',school_id:school})).json()).school_id,school);
+  assert.deepEqual(await (await readerAction({action:'disconnect'})).json(),{status:'ok'});
+  assert.equal((await readerAction({action:'disconnect',vehicle_id:'another vehicle'})).status,400);
   pushStatus=200;
   assert.equal((await (await handler(request())).json()).push,'accepted');
   const streamRequest = () => {

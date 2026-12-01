@@ -171,7 +171,7 @@ test('both production HTML entry points load the same GPS reader and authenticat
   const path = require('node:path');
   const load = name => readFileSync(path.join(__dirname,name),'utf8');
   for (const scoped of [false,true]) {
-    const nodes=new Map(), actions=[], order=[];
+    const nodes=new Map(), stored=new Map(), actions=[], order=[];
     const el = key => {
       if(!nodes.has(key)) nodes.set(key,{value:'',textContent:''});
       return nodes.get(key);
@@ -188,6 +188,7 @@ test('both production HTML entry points load the same GPS reader and authenticat
       head:{append:node=>{if(node.src) order.push(node.src);}}};
     const run=vm.createContext({window,document,crypto:{randomUUID},location:{search},URLSearchParams,
       AbortController,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},
+      localStorage:{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k)},
       sessionStorage:{getItem(){},setItem(){},removeItem(){}},
       fetch:async (url,opts)=>{
         assert.equal(opts.headers.Authorization,'Bearer '+token);

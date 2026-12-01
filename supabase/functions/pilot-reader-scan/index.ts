@@ -75,7 +75,10 @@ Deno.serve(async (request) => {
   } catch { return reply(400, {status:'invalid'}); }
   finally { reader.releaseLock(); }
   const statusOnly = body && body.action === 'status' && Object.keys(body).length === 1;
-  if (!statusOnly && (!body || typeof body !== 'object' || Object.keys(body).length !== 3 ||
+  const disconnect = body?.action === 'disconnect' && Object.keys(body).length === 1;
+  const bind = body?.action === 'bind' && Object.keys(body).every(k => k === 'action' || k === 'school_id') &&
+    (body.school_id === undefined || (typeof body.school_id === 'string' && body.school_id.length > 0 && body.school_id.length <= 120));
+  if (!statusOnly && !bind && !disconnect && (!body || typeof body !== 'object' || Object.keys(body).length !== 3 ||
       typeof body.uid !== 'string' || !/^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/.test(body.uid) ||
       typeof body.request_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.request_id) ||
       !['PICKUP','DROPOFF'].includes(body.direction))) return reply(400,{status:'invalid'});
@@ -85,8 +88,9 @@ Deno.serve(async (request) => {
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(auth.slice(7)));
     const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2,'0')).join('');
-    const rpc = statusOnly ? 'schooltap_vehicle_reader_status' : 'schooltap_vehicle_record_scan';
-    const args = statusOnly ? {p_hash:hash} : {p_hash:hash,p_uid:body.uid,p_request_id:body.request_id,p_direction:body.direction};
+    const rpc = bind ? 'schooltap_vehicle_reader_bind' : disconnect ? 'schooltap_vehicle_reader_disconnect' :
+      statusOnly ? 'schooltap_vehicle_reader_status' : 'schooltap_vehicle_record_scan';
+    const args = bind ? {p_hash:hash,p_school:body.school_id ?? null} : statusOnly || disconnect ? {p_hash:hash} : {p_hash:hash,p_uid:body.uid,p_request_id:body.request_id,p_direction:body.direction};
     const response = await fetch(new URL('/rest/v1/rpc/'+rpc,base), {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(10000),
       headers:{apikey:key, Authorization:'Bearer '+key, 'Content-Type':'application/json'},
@@ -94,9 +98,11 @@ Deno.serve(async (request) => {
     });
     if (!response.ok) return reply(503, {status:'unavailable'});
     const row = await response.json();
-    if (row.status === 'denied') return reply(403, {status:'denied'});
+    if (row.status === 'denied') return reply(403, {status:'denied',code:'vehicle_unlinked'});
+    if (bind && row.status === 'wrong_school') return reply(409,{status:'wrong_school'});
+    if (disconnect) return row.status === 'ok' ? reply(200,{status:'ok'}) : reply(503,{status:'unavailable'});
     if (row.status === 'invalid') return reply(400, {status:'invalid'});
-    if (statusOnly) {
+    if (statusOnly || bind) {
       if (row.status !== 'ok' || typeof row.school_id !== 'string' || typeof row.vehicle_id !== 'string') return reply(503,{status:'unavailable'});
       return reply(200, {status:'ok', school_id:row.school_id, school_name:row.school_name, vehicle_id:row.vehicle_id,
         sender_configured:Boolean(Deno.env.get('SCHOOLTAP_FCM_SERVICE_ACCOUNT_JSON')?.trim())});
