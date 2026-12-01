@@ -254,6 +254,27 @@ public final class NotificationProbe extends Instrumentation {
         NotificationManager manager = target.getSystemService(NotificationManager.class);
         manager.cancel(board, 1);
         manager.cancel(alight, 1);
+        String[][] reminders = {
+            {"APPROACHING_10M","ko",second,"이소이 어린이의 정류장까지 약 10분 남았어요. 교통 상황에 따라 달라질 수 있어요."},
+            {"NO_ALIGHT_1H","ko",second,"이소이 어린이가 승차한 지 한 시간이 지났어요. 하차 태그 기록이 없어 도착 여부를 확인해 주세요."},
+            {"APPROACHING_10M","en",first,"The bus is about 10 minutes from the stop for Ari Probe. Traffic may change the arrival time."},
+            {"NO_ALIGHT_1H","en",first,"Ari Probe boarded an hour ago. There is no drop-off tap yet. Please check that they arrived."}
+        };
+        for (String[] example : reminders) {
+            String part = java.util.UUID.randomUUID().toString().replace("-", "");
+            String id = part + part;
+            data.put("event_id", id);
+            data.put("event", example[0]);
+            data.put("lang", example[1]);
+            data.put("child_ref", example[2]);
+            SystemClock.sleep(300);
+            receive.invoke(null, target, data);
+            checkNotice(target, id, example[3]);
+            manager.cancel(id, 1);
+            receive.invoke(null, target, data);
+            for (StatusBarNotification item : manager.getActiveNotifications())
+                if (id.equals(item.getTag())) throw new AssertionError("Dismissed reminder was posted a second time");
+        }
     }
 
     private void checkNotice(Context target, String tag, String expected) {
