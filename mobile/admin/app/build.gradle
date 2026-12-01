@@ -1,11 +1,13 @@
 plugins {
     id 'com.android.application'
 }
+def fieldPilot = providers.gradleProperty('schooltapFieldPilot').isPresent()
 android {
     namespace 'kr.schooltap.admin'
     compileSdk 36
     defaultConfig {
-        applicationId 'kr.schooltap.admin'
+        applicationId = fieldPilot ? 'kr.schooltap.admin.pilot' : 'kr.schooltap.admin'
+        manifestPlaceholders = [schooltapLabel: fieldPilot ? '@string/field_app_name' : '@string/app_name']
         minSdk 24
         targetSdk 36
         testInstrumentationRunner 'kr.schooltap.admin.DashboardSmoke'

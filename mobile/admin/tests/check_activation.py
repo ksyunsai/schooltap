@@ -2,12 +2,14 @@
 
 from pathlib import Path
 import re
+import os
 import subprocess
 import time
 import xml.etree.ElementTree as ET
 
 
-PACKAGE = 'kr.schooltap.admin'
+NAMESPACE = 'kr.schooltap.admin'
+PACKAGE = os.environ.get('SCHOOLTAP_ADMIN_TEST_PACKAGE', NAMESPACE)
 SCREEN_FILE = '/data/local/tmp/schooltap-admin-screen.xml'
 
 
@@ -54,7 +56,7 @@ def main():
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
     adb('shell', 'wm', 'dismiss-keyguard')
     def launch():
-        result = adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
+        result = adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/' + NAMESPACE + '.MainActivity')
         assert 'Status: ok' in result, result
 
     launch()
@@ -99,7 +101,7 @@ def main():
         launch()
     print('Four-character and older eight-character codes pass local validation.')
     result = adb('shell', 'am', 'instrument', '-w',
-                 PACKAGE + '.test/' + PACKAGE + '.DashboardSmoke')
+                 PACKAGE + '.test/' + NAMESPACE + '.DashboardSmoke')
     assert 'dashboard=passed' in result and 'INSTRUMENTATION_CODE: -1' in result, result
     print('Academy dashboard opens the roster, enrollment, keyring and ride screens.')
 

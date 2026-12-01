@@ -97,4 +97,5 @@
     <string name="director_bus_saved">탑승 차량을 변경했어요.</string>
     <string name="director_bus_on_board">승차 중인 아이는 하차 태그 후에 탑승 차량을 바꿀 수 있어요.</string>
     <string name="director_bus_conflict">차량 배정이 바뀌어 명단을 새로 불러왔어요. 호차를 확인해 주세요.</string>
+    <string name="field_app_name">스쿨탭 원장</string>
 </resources>

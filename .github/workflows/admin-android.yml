@@ -25,14 +25,27 @@ jobs:
           if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -d "$ANDROID_HOME/build-tools/36.0.0" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
           fi
-      - name: Build admin app
+      - name: Build the pilot for the director phone
         working-directory: mobile/admin
-        run: bash ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest :app:assembleRelease
-      - name: Save the unsigned pilot APK for signing with the distribution certificate
+        run: |
+          bash ./gradlew --no-daemon :app:assembleDebug
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          original="f34f546c6a5061a210065a9c4190bfade8b26de8dcaa90763e9456737eb50021"
+          actual=$("$signer" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | awk '/certificate SHA-256 digest:/ {print $NF; exit}')
+          mkdir -p field-distribution
+          if [[ "$actual" == "$original" ]]; then
+            bash ./gradlew --no-daemon :app:assembleDebugAndroidTest
+            cp app/build/outputs/apk/debug/app-debug.apk field-distribution/compatible.apk
+          else
+            bash ./gradlew --no-daemon -PschooltapFieldPilot :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+            cp app/build/outputs/apk/release/*-unsigned.apk field-distribution/parallel-unsigned.apk
+            echo "SCHOOLTAP_ADMIN_TEST_PACKAGE=kr.schooltap.admin.pilot" >> "$GITHUB_ENV"
+          fi
+      - name: Save the director phone build
         uses: actions/upload-artifact@v4
         with:
-          name: SchoolTap-Operations-Unsigned
-          path: mobile/admin/app/build/outputs/apk/release/*-unsigned.apk
+          name: SchoolTap-Operations-Field
+          path: mobile/admin/field-distribution/*.apk
           if-no-files-found: error
       - name: Enable emulator acceleration
         run: |

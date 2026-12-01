@@ -97,4 +97,5 @@
     <string name="director_bus_saved">Bus assignment updated.</string>
     <string name="director_bus_on_board">Wait for the child’s exit tap before changing their bus.</string>
     <string name="director_bus_conflict">The assignment changed. Check the refreshed roster.</string>
+    <string name="field_app_name">SchoolTap Director</string>
 </resources>
