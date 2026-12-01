@@ -59,6 +59,12 @@ final class GuardianLink {
         return prefs.getBoolean("revoking", false) ? "" : prefs.getString("binding", "");
     }
 
+    static boolean needsRestore(Context ctx) {
+        SharedPreferences prefs = prefs(ctx);
+        return configured() && !isLinked(ctx) && !prefs.getBoolean("revoking", false)
+                && prefs.contains("secret");
+    }
+
     static void enroll(Context context, String code, String lang, Callback done) {
         Context ctx = context.getApplicationContext();
         String invitation = GuardianInvitation.normalize(code);
@@ -122,7 +128,7 @@ final class GuardianLink {
                     }
                 }
             } catch (HttpFailure failure) {
-                denied = failure.status == 403;
+                denied = failure.unlinked;
             } catch (Exception unavailable) {
                 // Connectivity failures leave the last successful snapshot available offline.
             }
@@ -130,9 +136,7 @@ final class GuardianLink {
             boolean revoked = denied;
             MAIN.post(() -> {
                 if (revoked && binding.equals(bindingId(ctx))) {
-                    GuardianHome.clear(ctx);
-                    RideHistory.clear(ctx);
-                    prefs(ctx).edit().remove("binding").remove("recover").apply();
+                    clearUnlinked(ctx, binding);
                 }
                 done.complete(result);
             });
@@ -150,7 +154,7 @@ final class GuardianLink {
             String secret = deviceSecret(prefs(ctx), false);
             if (secret != null) return nameInDashboard(dashboard(secret, true), binding, reference);
         } catch (HttpFailure failure) {
-            if (failure.status == 403) return "";
+            if (failure.unlinked) return "";
         } catch (Exception unavailable) { /* Offline: use only a previously matched profile. */ }
         return name;
     }
@@ -194,9 +198,12 @@ final class GuardianLink {
     static void unlink(Context context, Callback done) {
         Context ctx = context.getApplicationContext();
         if (!configured()) { complete(done, false); return; }
-        if (!prefs(ctx).edit().putBoolean("revoking", true).remove("binding").commit()) {
-            complete(done, false);
-            return;
+        SharedPreferences prefs = prefs(ctx);
+        synchronized (prefs) {
+            if (!prefs.edit().putBoolean("revoking", true).remove("binding").commit()) {
+                complete(done, false);
+                return;
+            }
         }
         RideHistory.clear(ctx);
         GuardianHome.clear(ctx);
@@ -219,7 +226,8 @@ final class GuardianLink {
     private static boolean synchronize(Context ctx) {
         SharedPreferences prefs = prefs(ctx);
         boolean revoking = prefs.getBoolean("revoking", false);
-        if (!revoking && !isLinked(ctx) && !prefs.getBoolean("recover", false)) return false;
+        String binding = bindingId(ctx);
+        if (!revoking && binding.isEmpty() && !needsRestore(ctx)) return false;
         try {
             String secret = deviceSecret(prefs, false);
             if (secret == null) {
@@ -236,20 +244,35 @@ final class GuardianLink {
                 Tasks.await(FirebaseMessaging.getInstance().deleteToken(), 20, TimeUnit.SECONDS);
                 prefs.edit().remove("secret").remove("revoking").remove("binding").remove("recover").apply();
             } else {
+                if (binding.isEmpty()) {
+                    // Recover the original installation even if Firebase is offline or has rotated its token.
+                    storeBinding(prefs, post(DEVICE_ENDPOINT, new JSONObject().put("action", "resume")
+                            .put("deviceSecret", secret)));
+                    binding = bindingId(ctx);
+                }
                 String lang = prefs.getString("lang", normalizeLang(Locale.getDefault().getLanguage()));
                 storeBinding(prefs, post(DEVICE_ENDPOINT, body.put("action", "refresh").put("token", currentToken()).put("lang", lang)));
                 FirebaseMessaging.getInstance().setAutoInitEnabled(true);
             }
             return false;
         } catch (HttpFailure failure) {
-            if (failure.status == 403 && !revoking) {
-                RideHistory.clear(ctx);
-                GuardianHome.clear(ctx);
-                prefs.edit().remove("binding").remove("recover").apply();
+            if (failure.unlinked && !revoking) {
+                clearUnlinked(ctx, binding);
+                return false;
             }
-            return failure.transientError();
+            return !failure.unlinked;
         } catch (Exception transientFailure) {
             return true;
+        }
+    }
+
+    private static void clearUnlinked(Context ctx, String expectedBinding) {
+        SharedPreferences prefs = prefs(ctx);
+        synchronized (prefs) {
+            if (prefs.getBoolean("revoking", false) || !expectedBinding.equals(bindingId(ctx))) return;
+            RideHistory.clear(ctx);
+            GuardianHome.clear(ctx);
+            prefs.edit().remove("binding").remove("secret").remove("recover").commit();
         }
     }
 
@@ -268,8 +291,11 @@ final class GuardianLink {
         if (!id.matches("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) {
             throw new IOException("Invalid device registration");
         }
-        if (!prefs.edit().putString("binding", id).remove("recover").commit()) {
-            throw new IOException("Could not save device registration");
+        synchronized (prefs) {
+            if (prefs.getBoolean("revoking", false) ||
+                    !prefs.edit().putString("binding", id).remove("recover").commit()) {
+                throw new IOException("Could not save device registration");
+            }
         }
     }
 
@@ -285,7 +311,12 @@ final class GuardianLink {
 
     private static final class HttpFailure extends IOException {
         final int status;
-        HttpFailure(int status) { super("Device registration rejected"); this.status = status; }
+        final boolean unlinked;
+        HttpFailure(int status, String code) {
+            super("Device registration rejected");
+            this.status = status;
+            this.unlinked = status == 403 && "device_unlinked".equals(code);
+        }
         boolean transientError() { return status == 408 || status == 429 || status >= 500; }
     }
     private static JSONObject post(String endpoint, JSONObject payload) throws Exception {
@@ -314,7 +345,18 @@ final class GuardianLink {
             connection.setFixedLengthStreamingMode(data.length);
             try (OutputStream out = connection.getOutputStream()) { out.write(data); }
             int status = connection.getResponseCode();
-            if (status != 200) throw new HttpFailure(status);
+            if (status != 200) {
+                String code = "";
+                if (status == 403) {
+                    try (InputStream in = connection.getErrorStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        byte[] chunk = new byte[256];
+                        int n;
+                        while (in != null && out.size() <= 2048 && (n = in.read(chunk)) != -1) out.write(chunk, 0, n);
+                        if (out.size() <= 2048) code = new JSONObject(out.toString("UTF-8")).optString("code");
+                    } catch (Exception ignored) { /* Unrecognized responses cannot revoke an installation. */ }
+                }
+                throw new HttpFailure(status, code);
+            }
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] chunk = new byte[256];
                 int size;

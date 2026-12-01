@@ -36,6 +36,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
     private boolean busy;
     private boolean managing;
     private boolean showingHome;
+    private boolean showingRestore;
     private boolean started;
     private String displayedBinding = "";
     private String loadingBinding = "";
@@ -53,9 +54,9 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         boolean linked = GuardianLink.isLinked(this);
         if (prefs == RideHistory.prefs(this)) {
             if (showingHome) { show(); fetchHome(); }
-        } else if ("binding".equals(key) || "revoking".equals(key)) {
+        } else if ("binding".equals(key) || "revoking".equals(key) || "secret".equals(key)) {
             if (!linked) managing = false;
-            if (!displayedBinding.equals(GuardianLink.bindingId(this)) || showingHome != (linked && !managing)) {
+            if ("secret".equals(key) || !displayedBinding.equals(GuardianLink.bindingId(this)) || showingHome != (linked && !managing)) {
                 show();
                 fetchHome();
             }
@@ -98,7 +99,8 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         GuardianLink.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         boolean linked = GuardianLink.isLinked(this);
         if (!linked) managing = false;
-        if (!busy && (showingHome || (linked && !managing))) show();
+        if (!busy && (showingHome || linked || !displayedBinding.equals(GuardianLink.bindingId(this))
+                || showingRestore != GuardianLink.needsRestore(this))) show();
         fetchHome();
         if (GuardianLink.configured()) GuardianLink.refresh(this, RideAlerts.appLanguage(this));
     }
@@ -129,6 +131,7 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
             liveDashboard=null;
         }
         showingHome = !binding.isEmpty() && !managing;
+        showingRestore = GuardianLink.needsRestore(this);
         invitation = null;
         connect = null;
         if (showingHome) {
@@ -145,6 +148,12 @@ public final class MainActivity extends Screen implements GuardianWebView.Host {
         }
         releaseWeb();
         screen(managing ? R.string.manage_connection : R.string.screen_title);
+        if (showingRestore) {
+            notice = addText(R.string.restore_connection, 17, false, 14);
+            button(R.string.refresh_home, true, 12, view -> GuardianLink.refresh(this, RideAlerts.appLanguage(this)));
+            button(R.string.unlink_action, false, 8, view -> confirmUnlink());
+            return;
+        }
         if (managing && GuardianLink.isLinked(this)) {
             button(R.string.back_home, true, 12, view -> { if (!busy) { managing = false; show(); fetchHome(); } });
         }

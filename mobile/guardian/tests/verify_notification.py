@@ -80,6 +80,13 @@ def main(artifact_dir):
                  PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe", timeout=180)
     if "SCHOOLTAP_QA_OK" not in result:
         raise AssertionError(result[-1800:])
+    for phase in ("back", "reopen"):
+        adb("shell", "am", "force-stop", PACKAGE)
+        result = adb("shell", "am", "instrument", "-w", "-e", "pairingPhase", phase,
+                     PACKAGE + ".test/" + PACKAGE + ".qa.NotificationProbe", timeout=90)
+        if "SCHOOLTAP_PAIRING_OK" not in result:
+            raise AssertionError(result[-1800:])
+    print("Guardian home and encrypted device credential survived Back and process restart")
     print("Bundled guardian web home, family switch, checklist, settings and native alert verified")
 
 

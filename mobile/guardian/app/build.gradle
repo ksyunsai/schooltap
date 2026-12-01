@@ -28,8 +28,8 @@ android {
         applicationId guardianPackage
         minSdk 24
         targetSdk 36
-        versionCode 7
-        versionName '0.6.1-pilot'
+        versionCode 8
+        versionName '0.6.2-pilot'
         testInstrumentationRunner 'kr.schooltap.parent.qa.NotificationProbe'
         buildConfigField 'boolean', 'FCM_CONFIGURED', firebaseConfigured.toString()
     }

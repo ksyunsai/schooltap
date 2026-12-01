@@ -65,4 +65,5 @@
     <string name="home_offline">Last updated %1$s. Couldn’t refresh the profile.</string>
     <string name="refresh_home">Refresh</string>
     <string name="home_task_error">Couldn’t save that checklist change. Use up to 60 items, with up to 120 characters per item.</string>
+    <string name="restore_connection">Checking the saved connection for this phone. If you are offline, reconnect and tap Refresh.</string>
 </resources>

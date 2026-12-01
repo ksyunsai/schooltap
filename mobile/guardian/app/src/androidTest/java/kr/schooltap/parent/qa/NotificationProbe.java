@@ -27,8 +27,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Exercises the same contentIntent that SystemUI sends when the notification is tapped. */
 public final class NotificationProbe extends Instrumentation {
+    private String pairingPhase;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        pairingPhase = args == null ? null : args.getString("pairingPhase");
         start();
     }
 
@@ -37,6 +39,12 @@ public final class NotificationProbe extends Instrumentation {
         try {
             Context target = getTargetContext();
             String owner = target.getPackageName();
+            if (pairingPhase != null) {
+                verifyDeviceRestart(target, owner);
+                report.putString("result", "SCHOOLTAP_PAIRING_OK");
+                finish(Activity.RESULT_OK, report);
+                return;
+            }
             Activity main = startActivitySync(new Intent().setClassName(owner, owner + ".MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             NotificationManager manager = target.getSystemService(NotificationManager.class);
@@ -78,6 +86,36 @@ public final class NotificationProbe extends Instrumentation {
             finish(Activity.RESULT_CANCELED, report);
         }
     }
+    /** The host force-stops the app between phases. The same Android Keystore key must work after relaunch. */
+    private void verifyDeviceRestart(Context target, String owner) throws Exception {
+        SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
+        String binding = "40000000-0000-4000-8000-000000000008";
+        Class<?> link = Class.forName(owner + ".GuardianLink", true, target.getClassLoader());
+        java.lang.reflect.Method secret = link.getDeclaredMethod("deviceSecret", SharedPreferences.class, boolean.class);
+        secret.setAccessible(true);
+        boolean seed = "back".equals(pairingPhase);
+        String proof = (String) secret.invoke(null, prefs, seed);
+        if (proof == null) throw new AssertionError("Device credential missing after launch");
+        String digest = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(proof.getBytes(java.nio.charset.StandardCharsets.UTF_8)), android.util.Base64.NO_WRAP);
+        if (seed) {
+            if (!prefs.edit().putString("binding", binding).putString("qa_digest", digest).commit())
+                throw new AssertionError("Could not save fixture");
+        } else if (!binding.equals(prefs.getString("binding", "")) || !digest.equals(prefs.getString("qa_digest", ""))) {
+            throw new AssertionError("Pairing changed across process death");
+        }
+        Activity main = startActivitySync(new Intent().setClassName(owner, owner + ".MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        awaitWeb(main, "Boolean(document.querySelector('#home[data-phase]'))", "paired home at relaunch");
+        if (seed) {
+            runOnMainSync(main::onBackPressed);
+            waitForIdleSync();
+        } else {
+            runOnMainSync(main::finish);
+            prefs.edit().clear().commit();
+        }
+    }
+
     /** This fixture is installed only on the disposable emulator; no server enrollment or FCM call. */
     private void verifyLinkedHome(Context target, String owner, Activity main) throws Exception {
         SharedPreferences prefs = target.getSharedPreferences("schooltap_guardian_device_v1", Context.MODE_PRIVATE);
