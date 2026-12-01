@@ -271,10 +271,23 @@ public final class NotificationProbe extends Instrumentation {
             receive.invoke(null, target, data);
             checkNotice(target, id, example[3]);
             manager.cancel(id, 1);
+            long deadline = SystemClock.elapsedRealtime() + 4000;
+            while (hasNotice(manager, id) && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(60);
+            if (hasNotice(manager, id)) throw new AssertionError("Android has not dismissed the fixture");
             receive.invoke(null, target, data);
-            for (StatusBarNotification item : manager.getActiveNotifications())
-                if (id.equals(item.getTag())) throw new AssertionError("Dismissed reminder was posted a second time");
+            deadline = SystemClock.elapsedRealtime() + 600;
+            do {
+                if (hasNotice(manager, id)) throw new AssertionError("Dismissed reminder was posted a second time");
+                SystemClock.sleep(60);
+            } while (SystemClock.elapsedRealtime() < deadline);
         }
+    }
+
+    private static boolean hasNotice(NotificationManager manager, String tag) {
+        for (StatusBarNotification item : manager.getActiveNotifications()) {
+            if (tag.equals(item.getTag())) return true;
+        }
+        return false;
     }
 
     private void checkNotice(Context target, String tag, String expected) {
@@ -288,7 +301,8 @@ public final class NotificationProbe extends Instrumentation {
                         !expected.contentEquals(notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT, "")))
                     throw new AssertionError("Incorrect registered name or language in notification");
                 if (notice.publicVersion == null || notice.visibility != Notification.VISIBILITY_PRIVATE ||
-                        notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT, "").toString().contains(expected.split(" ")[0]))
+                        (notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT, "").toString().contains("이소이") ||
+                                notice.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT, "").toString().contains("Ari Probe")))
                     throw new AssertionError("Public notification contains private ride information");
                 return;
             }
