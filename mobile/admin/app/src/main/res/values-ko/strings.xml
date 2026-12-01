@@ -37,7 +37,7 @@
     <string name="director_select_guardian">학부모를 초대할 원생 선택</string>
     <string name="director_guardian_for">%1$s 원생의 학부모에게 보낼 연결코드를 발급할까요?</string>
     <string name="director_issue">코드 발급</string>
-    <string name="director_vehicle_code">1호차 연결코드 발급</string>
+    <string name="director_vehicle_code">차량 연결코드 발급</string>
     <string name="director_vehicle_help">차량 태그 화면의 ‘차량 연결코드’에 입력한 뒤 ‘차량 연결’을 누르세요.</string>
     <string name="director_reader">이 휴대폰에서 차량 태그 화면 열기</string>
     <string name="director_share_reader">차량 태그 화면 링크 공유</string>
@@ -90,4 +90,11 @@
     <string name="tag_done">키링 등록을 확인했어요.</string>
     <string name="unavailable">이 링크를 열 수 있는 앱이 없어요.</string>
     <string name="copy_unavailable">클립보드를 열 수 없어요. 코드를 길게 눌러 복사해 주세요.</string>
+    <string name="bus_one">1호차</string>
+    <string name="bus_two">2호차</string>
+    <string name="director_bus">탑승 차량</string>
+    <string name="director_change_bus">탑승 차량 변경</string>
+    <string name="director_bus_saved">탑승 차량을 변경했어요.</string>
+    <string name="director_bus_on_board">승차 중인 아이는 하차 태그 후에 탑승 차량을 바꿀 수 있어요.</string>
+    <string name="director_bus_conflict">차량 배정이 바뀌어 명단을 새로 불러왔어요. 호차를 확인해 주세요.</string>
 </resources>

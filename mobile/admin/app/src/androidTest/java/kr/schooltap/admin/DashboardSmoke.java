@@ -39,27 +39,36 @@ public final class DashboardSmoke extends Instrumentation {
             waitForText(activity.getString(R.string.director_empty), false);
             click(R.string.director_add);
             waitForText(activity.getString(R.string.director_name), false);
+            click(R.string.bus_two);
             click(R.string.cancel);
 
             response.getJSONArray("students").put(new JSONObject().put("id", "test-student")
-                    .put("name", "Test Student").put("stop", "Oak Street").put("tagged", true));
+                    .put("name", "Test Student").put("vehicle_id", "BUS-02").put("stop", "Oak Street").put("tagged", true));
             response.getJSONArray("rides").put(new JSONObject().put("student_name", "Test Student")
                     .put("event_type", "BOARD").put("tagged_at_ms", 123456000L));
             display(response);
             click(R.string.director_roster);
             clickPrefix("Test Student · Oak Street");
             waitForText(activity.getString(R.string.director_scan_replacement), false);
+            click(R.string.director_change_bus);
+            waitForText(activity.getString(R.string.bus_one), false);
+            click(R.string.cancel);
+            click(R.string.director_roster);
+            clickPrefix("Test Student · Oak Street");
             click(R.string.director_uid_replacement);
             waitForText(activity.getString(R.string.director_uid_hint), false);
             click(R.string.cancel);
             click(R.string.guardian);
             clickPrefix("Test Student · Oak Street");
-            waitForText(activity.getString(R.string.director_guardian_for, "Test Student · Oak Street"), false);
+            waitForText(activity.getString(R.string.director_guardian_for, "Test Student · Oak Street · " + activity.getString(R.string.bus_two)), false);
             click(R.string.cancel);
             click(R.string.director_history);
             waitForText("Test Student · " + activity.getString(R.string.director_board), true);
             click(R.string.close);
-            waitForText(activity.getString(R.string.director_vehicle_code), false);
+            click(R.string.director_vehicle_code);
+            waitForText(activity.getString(R.string.bus_one), false);
+            waitForText(activity.getString(R.string.bus_two), false);
+            click(R.string.cancel);
             report.putString("dashboard", "passed");
             result = Activity.RESULT_OK;
         } catch (Throwable error) {

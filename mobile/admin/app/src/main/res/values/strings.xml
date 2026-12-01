@@ -37,7 +37,7 @@
     <string name="director_select_guardian">Choose a student for the guardian invitation</string>
     <string name="director_guardian_for">Issue a guardian connection code for %1$s?</string>
     <string name="director_issue">Issue code</string>
-    <string name="director_vehicle_code">Issue connection code for Bus 1</string>
+    <string name="director_vehicle_code">Issue a vehicle connection code</string>
     <string name="director_vehicle_help">Enter this code in the vehicle connection code field on the vehicle reader, then tap Connect vehicle.</string>
     <string name="director_reader">Open the vehicle reader on this phone</string>
     <string name="director_share_reader">Share the vehicle reader link</string>
@@ -90,4 +90,11 @@
     <string name="tag_done">Keyring registration confirmed</string>
     <string name="unavailable">No app is available to open this link.</string>
     <string name="copy_unavailable">Clipboard unavailable. Select the code to copy it manually.</string>
+    <string name="bus_one">Bus 1</string>
+    <string name="bus_two">Bus 2</string>
+    <string name="director_bus">Assigned bus</string>
+    <string name="director_change_bus">Change assigned bus</string>
+    <string name="director_bus_saved">Bus assignment updated.</string>
+    <string name="director_bus_on_board">Wait for the child’s exit tap before changing their bus.</string>
+    <string name="director_bus_conflict">The assignment changed. Check the refreshed roster.</string>
 </resources>

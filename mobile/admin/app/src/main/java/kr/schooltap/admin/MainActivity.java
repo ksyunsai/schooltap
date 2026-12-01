@@ -401,6 +401,12 @@ public final class MainActivity extends Activity {
             if (result.status == 429) message = R.string.limited;
             if (result.status == 409 && ("bind_tag".equals(action) || "director_bind_tag".equals(action)))
                 message = R.string.director_tag_conflict;
+            if (result.status == 422 && "director_set_vehicle".equals(action)) message = R.string.director_bus_on_board;
+            if (result.status == 409 && "director_set_vehicle".equals(action)) {
+                dashboardNotice = getString(R.string.director_bus_conflict);
+                refreshStatus();
+                return;
+            }
             if (result.status == 400 && "director_add_student".equals(action)) message = R.string.director_fields_invalid;
             feedback.setText(message);
             return;
@@ -427,6 +433,10 @@ public final class MainActivity extends Activity {
                 status = result.data;
                 render(dashboardNotice);
                 dashboardNotice = null;
+            } else if ("director_set_vehicle".equals(action)) {
+                if (result.data.getString("id").isEmpty()) throw new JSONException("Missing student");
+                dashboardNotice = getString(R.string.director_bus_saved);
+                refreshStatus();
             } else if ("director_add_student".equals(action) || "director_bind_tag".equals(action)) {
                 if (result.data.getString("id").isEmpty()) throw new JSONException("Missing student");
                 boolean added = "director_add_student".equals(action);
@@ -459,7 +469,7 @@ public final class MainActivity extends Activity {
                 if (!compact.matches(SHORT_CODE)) throw new JSONException("Invalid code");
                 String expires = result.data.getString("expires_at");
                 feedback.setText("");
-                showCode(guardian, groupedCode(compact), expires, action.startsWith("director_"));
+                showCode(guardian, groupedCode(compact), expires, action.startsWith("director_"), result.data.optString("vehicle_id"));
             }
         } catch (JSONException e) {
             feedback.setText(R.string.failed);
@@ -476,12 +486,13 @@ public final class MainActivity extends Activity {
         return value;
     }
 
-    private void showCode(boolean guardian, String code, String expires, boolean headquarters) {
+    private void showCode(boolean guardian, String code, String expires, boolean headquarters, String vehicle) {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(24), 0, dp(24), dp(8));
         text(content, getString(guardian ? R.string.guardian_help :
                 headquarters ? R.string.director_vehicle_help : R.string.vehicle_help), 16, false, 12);
+        if (!guardian && headquarters) text(content, getString("BUS-02".equals(vehicle) ? R.string.bus_two : R.string.bus_one), 18, true, 8);
         TextView value = text(content, code, 26, true, 10);
         value.setTypeface(Typeface.MONOSPACE);
         value.setTextIsSelectable(true);

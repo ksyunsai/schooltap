@@ -5,6 +5,9 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.view.View;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -17,6 +20,7 @@ final class DirectorDashboard {
     private final MainActivity app;
     private String draftName = "";
     private String draftStop = "";
+    private String draftVehicle = "BUS-01";
     private String requestId;
 
     DirectorDashboard(MainActivity app) { this.app = app; }
@@ -29,7 +33,7 @@ final class DirectorDashboard {
         app.directorButton(R.string.director_roster, false, () -> chooseStudent(students, false));
         app.directorButton(R.string.guardian, false, () -> chooseStudent(students, true));
         app.directorButton(R.string.director_history, false, () -> showRides(rides));
-        app.directorButton(R.string.director_vehicle_code, false, () -> app.directorRequest("director_vehicle_code", null));
+        app.directorButton(R.string.director_vehicle_code, false, this::chooseVehicleCode);
         app.directorButton(R.string.director_reader, false, () -> app.openDirectorReader(dashboard, false));
         app.directorButton(R.string.director_share_reader, false, () -> app.openDirectorReader(dashboard, true));
     }
@@ -37,6 +41,7 @@ final class DirectorDashboard {
     void clearDraft() {
         draftName = "";
         draftStop = "";
+        draftVehicle = "BUS-01";
         requestId = null;
     }
 
@@ -60,10 +65,50 @@ final class DirectorDashboard {
         return input;
     }
 
+    private String busLabel(String vehicle) {
+        if ("BUS-02".equals(vehicle)) return app.getString(R.string.bus_two);
+        if ("BUS-01".equals(vehicle)) return app.getString(R.string.bus_one);
+        return vehicle;
+    }
+
+    private String[] buses() {
+        return new String[]{busLabel("BUS-01"), busLabel("BUS-02")};
+    }
+
+    private void chooseVehicleCode() {
+        new AlertDialog.Builder(app).setTitle(R.string.director_vehicle_code)
+                .setItems(buses(), (dialog, index) -> app.directorRequest("director_vehicle_code",
+                        MainActivity.fields("vehicle_id", index == 0 ? "BUS-01" : "BUS-02")))
+                .setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void changeVehicle(JSONObject student) {
+        String previous = student.optString("vehicle_id", "BUS-01");
+        new AlertDialog.Builder(app).setTitle(R.string.director_change_bus)
+                .setSingleChoiceItems(buses(), "BUS-02".equals(previous) ? 1 : 0, (dialog, index) -> {
+                    String selected = index == 0 ? "BUS-01" : "BUS-02";
+                    dialog.dismiss();
+                    if (!selected.equals(previous)) app.directorRequest("director_set_vehicle",
+                            MainActivity.fields("student_id",student.optString("id"),"vehicle_id",selected,"previous_vehicle",previous));
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
     private void addStudent() {
         LinearLayout form = form();
         EditText name = field(form, R.string.director_name, draftName, 60);
         EditText stop = field(form, R.string.director_stop, draftStop, 80);
+        RadioGroup vehicles = new RadioGroup(app);
+        vehicles.setOrientation(LinearLayout.HORIZONTAL);
+        vehicles.setContentDescription(app.getString(R.string.director_bus));
+        for (String id : new String[]{"BUS-01","BUS-02"}) {
+            RadioButton bus = new RadioButton(app);
+            bus.setId(View.generateViewId());
+            bus.setText(busLabel(id));
+            bus.setTag(id);
+            vehicles.addView(bus);
+            if (id.equals(draftVehicle)) vehicles.check(bus.getId());
+        }
+        form.addView(vehicles);
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle(R.string.director_add)
                 .setView(form).setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.assign, null).show();
@@ -74,20 +119,23 @@ final class DirectorDashboard {
                 name.setError(app.getString(R.string.director_name));
                 return;
             }
-            if (requestId == null || !newName.equals(draftName) || !newStop.equals(draftStop))
+            String vehicle = (String) vehicles.findViewById(vehicles.getCheckedRadioButtonId()).getTag();
+            if (requestId == null || !newName.equals(draftName) || !newStop.equals(draftStop) || !vehicle.equals(draftVehicle))
                 requestId = UUID.randomUUID().toString();
             draftName = newName;
             draftStop = newStop;
+            draftVehicle = vehicle;
             dialog.dismiss();
             app.directorRequest("director_add_student",
-                    MainActivity.fields("name", newName, "stop", newStop, "request_id", requestId));
+                    MainActivity.fields("name", newName, "stop", newStop, "request_id", requestId, "vehicle_id", vehicle));
         });
     }
 
     private String studentLabel(JSONObject student) {
         String name = student.optString("name");
         String stop = student.optString("stop");
-        return stop.isEmpty() ? name : name + " · " + stop;
+        String vehicle = student.optString("vehicle_id", "BUS-01");
+        return (stop.isEmpty() ? name : name + " · " + stop) + " · " + busLabel(vehicle);
     }
 
     private void chooseStudent(JSONArray students, boolean issueCode) {
@@ -117,11 +165,12 @@ final class DirectorDashboard {
                 .setNegativeButton(R.string.close, null);
         String[] items = {app.getString(hasTag ? R.string.director_scan_replacement : R.string.director_scan),
                 app.getString(hasTag ? R.string.director_uid_replacement : R.string.director_uid),
-                app.getString(R.string.guardian)};
+                app.getString(R.string.guardian), app.getString(R.string.director_change_bus)};
         dialog.setItems(items, (d,i) -> {
             if (i == 0) app.startScan(student);
             if (i == 1) typeUid(student);
             if (i == 2) confirmGuardian(student);
+            if (i == 3) changeVehicle(student);
         }).show();
     }
 
@@ -178,7 +227,9 @@ final class DirectorDashboard {
                 String event = ride.optString("event_type");
                 String label = "BOARD".equals(event) ? app.getString(R.string.director_board) :
                         "ALIGHT".equals(event) ? app.getString(R.string.director_alight) : event;
-                rows[i] = ride.optString("student_name") + " · " + label + "\n" +
+                String vehicle = ride.optString("vehicle_id");
+                rows[i] = ride.optString("student_name") + " · " + label
+                        + (vehicle.isEmpty() ? "" : " · " + busLabel(vehicle)) + "\n" +
                         format.format(new Date(ride.optLong("tagged_at_ms")));
             }
             dialog.setItems(rows, null);
