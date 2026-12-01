@@ -12,6 +12,9 @@ import javax.net.ssl.HttpsURLConnection;
 final class AdminApi {
     private static final String BASE = "https://vhwdxgpnubmieytjuaaw.supabase.co/functions/v1/";
 
+    // Public project key used by the gateway. The director credential is checked independently.
+    private static final String FLEET_GATEWAY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZod2R4Z3BudWJtaWV5dGp1YWF3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUzMzk5MTQsImV4cCI6MjExMDkxNTkxNH0.5conS22L5XaFFqQA-9l51sCytNBKt9iGswNePRq2Gnw";
+
     static final class Result {
         final int status;
         final JSONObject data;
@@ -32,7 +35,9 @@ final class AdminApi {
 
     static Result director(String credential, String action, JSONObject fields) throws Exception {
         JSONObject body = fields == null ? new JSONObject() : fields;
-        return call("hq-owner", credential, body.put("action", action));
+        boolean fleet = "director_dashboard".equals(action) || "director_set_vehicle".equals(action)
+                || "director_add_student".equals(action) || "director_vehicle_code".equals(action);
+        return call(fleet ? "academy-fleet" : "hq-owner", credential, body.put("action", action));
     }
 
     static Result post(String credential, String action, String uid) throws Exception {
@@ -52,7 +57,13 @@ final class AdminApi {
             connection.setReadTimeout(18000);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
-            if (credential != null) connection.setRequestProperty("Authorization", "Bearer " + credential);
+            if ("academy-fleet".equals(endpoint)) {
+                connection.setRequestProperty("apikey", FLEET_GATEWAY);
+                connection.setRequestProperty("Authorization", "Bearer " + FLEET_GATEWAY);
+                connection.setRequestProperty("X-SchoolTap-Director", credential);
+            } else if (credential != null) {
+                connection.setRequestProperty("Authorization", "Bearer " + credential);
+            }
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             connection.setRequestProperty("Accept", "application/json");
             byte[] encoded = body.toString().getBytes(StandardCharsets.UTF_8);

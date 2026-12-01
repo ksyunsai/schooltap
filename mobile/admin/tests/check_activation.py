@@ -25,7 +25,14 @@ def find_control(predicate):
     while time.monotonic() < deadline:
         adb('shell', 'uiautomator', 'dump', SCREEN_FILE)
         root = ET.fromstring(adb('exec-out', 'cat', SCREEN_FILE))
-        for node in root.iter('node'):
+        # A newly booted emulator can display a Pixel Launcher ANR over the tested activity.
+        nodes = list(root.iter('node'))
+        if any(n.get('package') == 'android' and 'Pixel Launcher' in n.get('text', '') for n in nodes):
+            close = next((n for n in nodes if n.get('text') == 'Close app'), None)
+            if close is not None:
+                tap(close)
+                continue
+        for node in nodes:
             if node.get('package') == PACKAGE and predicate(node):
                 return node
         time.sleep(0.4)
