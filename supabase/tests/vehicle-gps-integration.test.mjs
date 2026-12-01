@@ -17,7 +17,7 @@ async function makeFixture(t) {
   const query = async (statement, args = []) => (await db.query(statement, args)).rows;
   const value = async (statement, args = []) => (await query(statement, args))[0].value;
   await db.exec(academyBootstrap);
-  for (const file of [...academyMigrations, 'guardian-dashboard.sql', 'vehicle-gps.sql']) {
+  for (const file of [...academyMigrations, 'guardian-dashboard.sql', 'vehicle-gps.sql', 'vehicle-trip-recovery.sql']) {
     await db.exec(await readFile(new URL('../' + file, import.meta.url), 'utf8'));
   }
   const owner = randomUUID(), session = randomUUID();
@@ -253,4 +253,57 @@ test('GPS gaps, unlinking and revoked vehicles do not create misleading stop eve
   const counts = await f.asFixtureOwner(() => f.query(
     'select (select count(*) from schooltap_gps_private.stops) as stops,(select count(*) from schooltap_gps_private.alerts) as alerts,(select count(*) from schooltap_gps_private.progress) as progress'));
   assert.deepEqual(counts,[{stops:0,alerts:0,progress:0}]);
+});
+
+test('trip recovery resumes only the bound vehicle and protects a reporting reader from replacement',async t=>{
+  const f=await makeFixture(t), director=await f.academy('A'), second=await f.academy('B');
+  const first=await f.enroll(director,null,'A2V2'), spare=await f.enroll(director,null,'A3V3'),
+    outsider=await f.enroll(second,null,'B2V2');
+  const api=createVehicleGps({rpc:f.rpc,send:async()=>{throw new Error('no push expected');}});
+  const call=async(token,body)=>{
+    const res=await api(new Request('https://unit.invalid/vehicle-gps',{method:'POST',headers:{
+      Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)}));
+    return {http:res.status,...await res.json()};
+  };
+  const current=token=>call(token,{action:'current'});
+  const trip=randomUUID(),next=randomUUID();
+  const replace=(token,ticket,id=next)=>call(token,{action:'replace_stale',trip_id:id,direction:'DROPOFF',ticket});
+  await f.db.exec('reset role');
+  for (const role of ['anon','authenticated']) {
+    assert.equal(await f.value("select has_function_privilege($1,'public.schooltap_vehicle_trip_control(text,text,uuid,text,text)','execute') as value",[role]),false);
+  }
+  await f.db.exec('set role service_role');
+  assert.equal((await current(first)).state,'idle');
+  assert.equal((await f.gps(first,'start',trip,{p_direction:'PICKUP'})).status,'ok');
+  assert.deepEqual(await current(first),{http:200,status:'ok',state:'owned',trip_id:trip,direction:'PICKUP'});
+  assert.deepEqual(await current(spare),{http:200,status:'ok',state:'busy'});
+  assert.equal((await current(outsider)).state,'idle');
+  assert.equal((await replace(spare,'c'.repeat(64))).http,409);
+  assert.equal((await call(spare,{action:'current',school_id:'OTHER'})).http,400);
+  assert.equal((await call(spare,{action:'replace_stale',trip_id:next,direction:'PICKUP'})).http,400);
+  assert.equal((await f.gps(spare,'end',trip)).status,'inactive');
+  const age=minutes=>f.asFixtureOwner(()=>f.query("update schooltap_gps_private.trips set started_at=now()-($2 * interval '1 minute'),sample_at=null where id=$1",[trip,minutes]));
+  await age(3);
+  const offer=await current(spare);assert.match(offer.ticket,/^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(offer).sort(),['http','state','status','ticket']); assert.equal(offer.state,'stale');
+  assert.equal((await replace(outsider,offer.ticket)).http,409);
+  assert.equal((await f.gps(first,'sample',trip,{p_lat:37,p_lon:127,p_accuracy:5,p_at:Date.now()})).status,'ok');
+  assert.equal((await replace(spare,offer.ticket)).status,'changed');
+  assert.equal((await current(first)).trip_id,trip);
+  await age(12);
+  assert.equal((await current(spare)).state,'idle'); // normal new start is available after the existing lease expires
+  await age(3);
+  const latest=await current(spare);
+  const used=randomUUID();
+  await f.query("insert into schooltap_gps_private.start_receipts(id,credential_id,expires_at) select $1,id,expires_at from schooltap_guardian_reader_private.credential where secret_hash=$2",[used,hash(spare)]);
+  assert.equal((await replace(spare,latest.ticket,used)).http,409);
+  assert.equal((await current(first)).trip_id,trip,'a failed replacement must roll back the prior end');
+  assert.equal((await replace(spare,latest.ticket)).trip_id,next);
+  assert.equal((await replace(spare,latest.ticket)).trip_id,next,'lost replacement response can be retried');
+  assert.equal((await f.gps(first,'end',trip)).status,'inactive');
+  assert.equal((await current(spare)).direction,'DROPOFF');
+  assert.equal((await f.gps(spare,'end',next)).status,'ok');
+  assert.equal((await current(spare)).state,'idle');
+  assert.equal((await replace(spare,latest.ticket)).status,'changed','old confirmation cannot reopen an ended run');
+  assert.equal((await current('stv1_'+'0'.repeat(64))).http,403);
 });

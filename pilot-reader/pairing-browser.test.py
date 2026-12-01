@@ -34,7 +34,10 @@ def main():
         action = msg['action']
         actions.append(action)
         status, data = 200, {}
-        if action == 'activate_vehicle':
+        if action == 'current':
+            assert route.request.headers['authorization'] == 'Bearer ' + TOKEN
+            data = {'status':'ok','state':'idle'}
+        elif action == 'activate_vehicle':
             assert msg['code'] == 'A6K9' and len(msg['deviceSecret']) == 43
             assert network['invites'] > 0, 'attempted to reuse a one-time invite'
             network['invites'] -= 1

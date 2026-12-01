@@ -46,14 +46,19 @@ async function readBody(request: Request): Promise<unknown> {
 }
 
 function parseGps(body: unknown): Record<string, unknown> | null {
-  if (!object(body) || typeof body.trip_id !== 'string' || !uuid.test(body.trip_id)) return null;
+  if (!object(body)) return null;
+  if (body.action === 'current') return Object.keys(body).length === 1 ? {p_action:'current'} : null;
+  if (typeof body.trip_id !== 'string' || !uuid.test(body.trip_id)) return null;
   const args = { p_trip: body.trip_id.toLowerCase(), p_action: body.action };
   const n = Object.keys(body).length;
   switch (body.action) {
+    case 'replace_stale':
     case 'start': {
       const direction = typeof body.direction === 'string' && body.direction.toUpperCase();
-      return n === 3 && (direction === 'PICKUP' || direction === 'DROPOFF') ?
-        { ...args, p_direction: direction } : null;
+      if (direction !== 'PICKUP' && direction !== 'DROPOFF') return null;
+      if (body.action === 'start') return n === 3 ? {...args,p_direction:direction} : null;
+      return n === 4 && typeof body.ticket === 'string' && /^[0-9a-f]{64}$/.test(body.ticket) ?
+        {...args,p_direction:direction,p_ticket:body.ticket} : null;
     }
     case 'sample': {
       const { lat, lon, accuracy, at } = body;
@@ -123,18 +128,33 @@ export function createVehicleGps(deps: Dependencies) {
     if (!args) return reply(400, 'invalid');
     try {
       const hash = await hexDigest(auth.slice(7));
-      const row = await deps.rpc('schooltap_vehicle_gps', { ...args, p_hash: hash });
+      const control = args.p_action === 'current' || args.p_action === 'replace_stale';
+      const row = await deps.rpc(control ? 'schooltap_vehicle_trip_control' : 'schooltap_vehicle_gps',
+        { ...args, p_hash: hash });
       if (!object(row)) return reply(503, 'unavailable');
       switch (row.status) {
         case 'denied': return reply(403, 'denied');
         case 'invalid': return reply(400, 'invalid');
         case 'busy':
+        case 'changed':
         case 'inactive': return reply(409, row.status);
         case 'ok':
         case 'ignored': break;
         default: return reply(503, 'unavailable');
       }
 
+      if (args.p_action === 'current') {
+        if (row.status !== 'ok') return reply(503,'unavailable');
+        if (row.state === 'idle' || row.state === 'busy') return reply(200,'ok',{state:row.state});
+        if (row.state === 'owned' && typeof row.trip_id === 'string' && uuid.test(row.trip_id) &&
+            (row.direction === 'PICKUP' || row.direction === 'DROPOFF'))
+          return reply(200,'ok',{state:'owned',trip_id:row.trip_id,direction:row.direction});
+        if (row.state === 'stale' && typeof row.ticket === 'string' && /^[0-9a-f]{64}$/.test(row.ticket))
+          return reply(200,'ok',{state:'stale',ticket:row.ticket});
+        return reply(503,'unavailable');
+      }
+      if (args.p_action === 'replace_stale' && (row.status !== 'ok' || row.trip_id !== args.p_trip || row.direction !== args.p_direction))
+        return reply(503,'unavailable');
       if (args.p_action === 'sample') {
         // Retry pending pushes even if a sample was resent after a lost HTTP response.
         const work = drain(deps, hash, args.p_trip).catch(() => { console.error('GPS dispatch batch deferred'); });

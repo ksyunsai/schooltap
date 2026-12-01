@@ -8,7 +8,8 @@ const flush = () => new Promise(done=>setImmediate(done));
 const ok = body => ({status:'ok',trip_id:body.trip_id});
 const failed = (status,reason) => Object.assign(new Error(reason),{status,reason});
 
-function setup({data = new Map(), transport = ok} = {}) {
+function setup({data = new Map(), transport = ok, current = () => ({status:"ok",state:"idle"})} = {}) {
+  const reads = [];
   const nodes = new Map(), calls = [], handlers = {}, watches = new Map(), polls = [], timers = new Map();
   const el = name => {
     if (!nodes.has(name)) nodes.set(name,{});
@@ -26,18 +27,20 @@ function setup({data = new Map(), transport = ok} = {}) {
   const document = {hidden:false,addEventListener};
   vm.runInNewContext(source,{window,document,crypto:{randomUUID},
     Date:class extends Date { static now(){return now;} },
+    setTimeout:()=>++next,clearTimeout(){},
     setInterval:fn=>{timers.set(++next,fn);return next;},clearInterval:id=>timers.delete(id)});
   const gps = window.SchoolTapVehicleGps({el,t:(_ko,english)=>english,
     post:async (name,body,token)=>{
       assert.equal(name,'vehicle-gps');
       assert.equal(token,'test-vehicle-credential');
+      if (body.action === 'current') {reads.push(body); return current();}
       calls.push(body);
       return transport(body,calls.length);
     },
     store:(k,v)=>v ? data.set(k,v) : data.delete(k), read:k=>data.get(k),
   });
   gps.connect('test-vehicle-credential');
-  return {gps,data,el,calls,handlers,watches,polls,
+  return {gps,data,el,calls,reads,handlers,watches,polls,
     status:()=>el('[data-trip-status]').textContent,
     button:kind=>el('[data-trip-'+kind+']').onclick(),
     fix:(accuracy=5,at=now,where=[37,127])=>({timestamp:at,coords:{latitude:where[0],longitude:where[1],accuracy}}),
@@ -194,7 +197,9 @@ test('both production HTML entry points load the same GPS reader and authenticat
         assert.equal(opts.headers.Authorization,'Bearer '+token);
         if(url.endsWith('/pilot-reader-scan')) return Response.json({status:'ok',school_id:school,vehicle_id:'BUS-01'});
         assert.ok(url.endsWith('/vehicle-gps'));
-        const body=JSON.parse(opts.body); actions.push(body);
+        const body=JSON.parse(opts.body);
+        if (body.action==='current') return Response.json({status:'ok',state:'idle'});
+        actions.push(body);
         return Response.json(ok(body));
       }});
     if(scoped) vm.runInContext(load('../index.html').match(/<script>([\s\S]*?)<\/script>/)[1],run);
@@ -213,4 +218,63 @@ test('both production HTML entry points load the same GPS reader and authenticat
     assert.equal(actions[0].direction,'DROPOFF');
     assert.equal(new Set(actions.map(a=>a.trip_id)).size,1);
   }
+});
+
+test('a reopened reader can resume the original direction and id, or end it without a location fix',async()=>{
+  const id=randomUUID();
+  const current=()=>({status:'ok',state:'owned',trip_id:id,direction:'DROPOFF'});
+  const a=setup({current});
+  await flush();
+  assert.equal(a.watches.size,0); assert.equal(a.calls.length,0);
+  assert.match(a.el('[data-trip-start]').textContent,/Resume/);
+  assert.equal(a.el('select').value,'DROPOFF');
+  a.button('start'); a.watch().success(a.fix()); await flush();
+  assert.deepEqual(a.calls.map(row=>[row.action,row.trip_id]),[['start',id],['sample',id]]);
+  const b=setup({current});
+  await flush(); b.button('end'); await flush();
+  assert.deepEqual(b.calls.map(row=>[row.action,row.trip_id]),[['end',id]]);
+  assert.equal(b.watches.size,0);
+});
+
+test('a start racing an inspection recovers its own active trip without asking the driver twice',async()=>{
+  const id=randomUUID(); let resolveInitial;
+  let first=true;
+  const info={status:'ok',state:'owned',trip_id:id,direction:'PICKUP'};
+  const a=setup({current:()=>{if (first) { first=false;return new Promise(r=>{resolveInitial=r;}); } return info;},
+    transport:body=>body.action==='start' ? Promise.reject(failed(409,'busy')) : ok(body)});
+  a.button('start'); a.watch().success(a.fix()); await flush();
+  assert.equal(a.calls.at(-1).action,'sample'); assert.equal(a.calls.at(-1).trip_id,id);
+  resolveInitial({status:'ok',state:'idle'}); await flush();
+  assert.match(a.status(),/reporting GPS/);
+  a.button('end'); await flush(); assert.equal(a.calls.at(-1).trip_id,id);
+});
+
+test('a fresh other reader is protected; an interrupted trip requires explicit confirmation and an accurate fix',async()=>{
+  let info={status:'ok',state:'busy'};
+  const a=setup({current:()=>info});
+  await flush();
+  a.button('start'); await flush();
+  assert.equal(a.watches.size,0); assert.deepEqual(a.calls,[]);
+  assert.match(a.status(),/Another reader/);
+  const ticket='c'.repeat(64);
+  info={status:'ok',state:'stale',ticket}; a.button('start'); await flush();
+  a.el('select').value='DROPOFF';
+  a.button('start'); assert.match(a.status(),/End the previous trip/); assert.equal(a.watches.size,0);
+  a.button('retry'); assert.deepEqual(a.calls,[]); assert.equal(a.el('select').disabled,false);
+  a.button('start'); a.button('start'); a.watch().success(a.fix(300)); await flush();
+  assert.deepEqual(a.calls,[]);
+  a.watch().success(a.fix()); await flush();
+  assert.equal(a.calls[0].action,'replace_stale'); assert.equal(a.calls[0].ticket,ticket);
+  assert.equal(a.calls[0].direction,'DROPOFF'); assert.equal(a.calls[1].trip_id,a.calls[0].trip_id);
+  assert.ok(!a.data.get('trip').includes(ticket));
+});
+
+test('a renewed GPS fix invalidates a stale confirmation and stops the attempted replacement',async()=>{
+  let info={status:'ok',state:'stale',ticket:'a'.repeat(64)};
+  const a=setup({current:()=>info,transport:()=>Promise.reject(failed(409,'changed'))});
+  await flush(); a.button('start'); a.button('start');
+  info={status:'ok',state:'busy'};
+  a.watch().success(a.fix()); await flush();
+  assert.deepEqual(a.calls.map(r=>r.action),['replace_stale']);
+  assert.equal(a.watches.size,0); assert.match(a.status(),/Another reader/);
 });

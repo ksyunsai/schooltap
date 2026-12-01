@@ -6,7 +6,10 @@
     const options = {enableHighAccuracy:true, maximumAge:0, timeout:20000};
     const geo = window.navigator.geolocation;
     let credential = null, trip = null, watch = null, timer = null, generation = 0, closed = false;
-    start.textContent = t('운행 시작 · GPS 켜기', 'Start trip with GPS');
+    let offered = null, confirmation = null, checkSequence = 0, checkTimer = null;
+    const startText = t('운행 시작 · GPS 켜기', 'Start trip with GPS');
+    const tripId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    const directionName = value => value === 'PICKUP' ? t('등원','pickup') : t('하원','drop-off');
     end.textContent = t('운행 종료 · GPS 끄기', 'End trip and stop GPS');
     retry.textContent = t('GPS 다시 연결', 'Retry GPS');
     const idle = t('운행 중에는 이 화면을 열어 두세요. 차량 위치를 사용해 보호자에게 정류장 접근을 알립니다.',
@@ -18,15 +21,72 @@
       if (status.textContent !== message) status.textContent = message;
       retry.hidden = !allowRetry;
     }
+    function cancelCheck() {
+      checkSequence++;
+      if (checkTimer !== null) clearTimeout(checkTimer);
+      checkTimer = null;
+    }
+    async function current(token) {
+      const data = await post('vehicle-gps',{action:'current'},token);
+      if (data?.status === 'ok' && (data.state === 'idle' || data.state === 'busy' ||
+          (data.state === 'owned' && tripId.test(data.trip_id) && ['PICKUP','DROPOFF'].includes(data.direction)) ||
+          (data.state === 'stale' && typeof data.ticket === 'string' && /^[0-9a-f]{64}$/.test(data.ticket)))) return data;
+      throw new Error('Invalid vehicle trip state');
+    }
+    function scheduleCheck() {
+      if (visible() && !trip && ['busy','stale'].includes(offered?.state))
+        checkTimer = setTimeout(() => { checkTimer=null; void inspect(); },15000);
+    }
+    function showOffer(info, keepIdleNotice = false) {
+      if (trip) return;
+      cancelCheck();
+      if (!confirmation || confirmation.ticket !== info?.ticket) confirmation=null;
+      offered=info;
+      setControls();
+      if (info.state === 'owned') {
+        notice(t('이 단말기에서 시작한 '+directionName(info.direction)+' 운행이 있어요. GPS를 이어가거나 여기서 운행을 종료할 수 있어요.',
+          'This reader has an open '+directionName(info.direction)+' trip. Resume GPS or end the trip here.'));
+      } else if (info.state === 'busy') {
+        notice(t('다른 단말기가 이 차량에서 운행 중이에요. 기존 운행이 끝나면 시작할 수 있어요. 상태를 자동으로 확인합니다.',
+          'Another reader is running this vehicle’s trip. You can start as soon as it ends. Checking automatically.'));
+      } else if (info.state === 'stale') {
+        notice(confirmation ? t('기존 운행을 종료하고 이 단말기에서 '+directionName(confirmation.direction)+' 운행을 새로 시작할까요?',
+          'End the previous trip and start a new '+directionName(confirmation.direction)+' trip on this reader?')
+          : t('다른 단말기의 위치 신호가 2분 이상 끊겼어요. 그 단말기의 운행이 끝났다면 여기서 새 운행을 시작할 수 있어요.',
+          'The other reader has been silent for at least 2 minutes. If it is finished, you can start a new trip here.'),Boolean(confirmation));
+      } else if (!keepIdleNotice) notice(idle);
+      scheduleCheck();
+    }
+    async function inspect(keepIdleNotice = false) {
+      if (!credential || trip || !visible()) return;
+      cancelCheck();
+      const seq = checkSequence, token = credential;
+      try {
+        const info = await current(token);
+        if (seq === checkSequence && token === credential && !trip) showOffer(info,keepIdleNotice);
+      } catch {
+        if (seq === checkSequence && token === credential && !trip) {
+          if (offered?.state === 'busy' || offered?.state === 'stale')
+            notice(t('운행 상태를 다시 확인하고 있어요. 인터넷 연결을 확인해 주세요.','Checking trip status. Check the network connection.'),Boolean(confirmation));
+          scheduleCheck();
+        }
+      }
+    }
     function save(s) {
       if (s === trip) store('trip',JSON.stringify({id:s.id,direction:s.direction,ending:s.ending,attempted:s.attempted}));
     }
     function setControls() {
       start.hidden = Boolean(trip);
-      end.hidden = !trip;
+      const own = offered?.state === 'owned';
+      start.textContent = own ? t('기존 운행 이어가기 · GPS 켜기','Resume trip with GPS') :
+        confirmation ? t('확인 · 새 운행 시작','Confirm and start new trip') :
+        offered?.state === 'stale' ? t('이전 운행 종료 후 시작','End previous trip and start') :
+        offered?.state === 'busy' ? t('운행 상태 다시 확인','Check trip status') : startText;
+      end.hidden = !trip && !own;
       end.disabled = Boolean(trip?.ending);
-      direction.disabled = Boolean(trip);
-      if (trip) direction.value = trip.direction;
+      direction.disabled = Boolean(trip || own || confirmation);
+      if (trip || own) direction.value = trip ? trip.direction : offered.direction;
+      retry.textContent = confirmation ? t('취소','Cancel') : t('GPS 다시 연결','Retry GPS');
     }
     function stopWatching() {
       generation++;
@@ -74,9 +134,23 @@
         if (!s.started) {
           s.attempted = true;
           save(s);
-          const result = await call({action:'start',direction:s.direction});
-          requireOK(result);
+          try {
+            const request = s.ticket ? {action:'replace_stale',direction:s.direction,ticket:s.ticket} :
+              {action:'start',direction:s.direction};
+            requireOK(await call(request));
+          } catch (error) {
+            if (error.reason !== 'busy' || s.ending || s !== trip) throw error;
+            const info = await current(s.token);
+            // A new tab may have started before its read-only inspection completed.
+            if (s !== trip || s.ending || info.state !== 'owned' || info.direction !== s.direction) {
+              error.offer=info;
+              throw error;
+            }
+            s.id=info.trip_id;
+          }
+          s.ticket=null;
           s.started = true;
+          save(s);
         }
         if (s !== trip || s.ending || !visible() || !s.pending || !fresh(s.pending)) return;
         const point = s.pending;
@@ -96,11 +170,14 @@
         s.failures = 0;
       } catch (err) {
         if (err.status === 409 || err.status === 401 || err.status === 403 || err.status === 400) {
+          if (s !== trip) return;
           const message = [401,403].includes(err.status) ? t('차량 인증을 확인해 주세요. GPS 전송을 멈췄어요.', 'Check vehicle authorization. GPS sharing has stopped.')
-            : err.reason === 'busy' ? t('이 차량에 진행 중인 운행이 있어요. 먼저 해당 단말기에서 종료해 주세요.', 'This vehicle already has an active trip. End it on that reader first.')
+            : err.reason === 'busy' || err.reason === 'changed' ? t('차량의 운행 상태가 바뀌었어요. 현재 운행을 확인하고 있어요.', 'The trip changed. Checking its current status.')
             : s.ending && err.reason === 'inactive' ? t('운행을 종료했어요.', 'Trip ended.')
             : t('운행이 유효하지 않아요. 운행 방향을 확인하고 다시 시작해 주세요.', 'Trip is inactive. Check the direction and start a new trip.');
           finish(s,message);
+          if (err.offer) showOffer(err.offer);
+          else if (err.reason === 'changed' || err.reason === 'busy' || err.reason === 'inactive') void inspect(true);
           return;
         }
         s.retryAt = Date.now()+Math.min(60000,5000*(2**Math.min(4,s.failures++)));
@@ -178,7 +255,9 @@
       } catch { locationError(s,gen,{code:1}); }
     }
     function restore(data) {
-      trip = {id:data.id,direction:data.direction,attempted:data.attempted===true,ending:data.ending===true,
+      cancelCheck();
+      offered=confirmation=null;
+      trip = {id:data.id,direction:data.direction,ticket:data.ticket,attempted:data.attempted===true,ending:data.ending===true,
         token:credential,pending:null,busy:false,started:false,retryAt:0,nextSend:0,latestAt:0,failures:0,ackAt:0};
       save(trip);
       setControls();
@@ -197,19 +276,41 @@
     }
     start.onclick = () => {
       if (!credential || trip) return;
+      if (offered?.state === 'busy') { void inspect(); return; }
+      if (offered?.state === 'stale' && !confirmation) {
+        confirmation={ticket:offered.ticket,direction:direction.value};
+        showOffer(offered);
+        return;
+      }
       if (!geo?.watchPosition) {
         notice(t('이 단말기에서 위치를 사용할 수 없어요. 위치를 지원하는 차량 앱이나 Chrome을 사용해 주세요.',
           'Location is unavailable. Open the reader in the vehicle app or Chrome.'));
         return;
       }
-      restore({id:crypto.randomUUID(),direction:direction.value});
+      const own = offered?.state === 'owned';
+      restore({id:own ? offered.trip_id : crypto.randomUUID(),direction:own ? offered.direction : direction.value,
+        attempted:own,ticket:confirmation?.ticket});
     };
-    end.onclick = () => { if (trip && !trip.ending) endTrip(trip); };
-    retry.onclick = () => { if (trip) { trip.retryAt = 0; activate(); } };
-    document.addEventListener('visibilitychange',activate);
-    window.addEventListener('pagehide',() => { closed = true; stopWatching(); });
-    window.addEventListener('pageshow',() => { if (closed) { closed = false; activate(); } });
-    window.addEventListener('online',() => { if (trip && visible()) { trip.retryAt = 0; tick(trip); } });
+    end.onclick = () => {
+      if (trip && !trip.ending) endTrip(trip);
+      else if (!trip && offered?.state === 'owned')
+        restore({id:offered.trip_id,direction:offered.direction,attempted:true,ending:true});
+    };
+    retry.onclick = () => {
+      if (confirmation) { confirmation=null; showOffer(offered); }
+      else if (trip) { trip.retryAt = 0; activate(); }
+    };
+    function visibilityChanged() {
+      cancelCheck();
+      if (trip) activate(); else if (visible()) void inspect();
+    }
+    document.addEventListener('visibilitychange',visibilityChanged);
+    window.addEventListener('pagehide',() => { closed = true; cancelCheck(); stopWatching(); });
+    window.addEventListener('pageshow',() => { if (closed) { closed=false; visibilityChanged(); } });
+    window.addEventListener('online',() => {
+      if (trip && visible()) { trip.retryAt = 0; tick(trip); }
+      else if (visible()) void inspect();
+    });
     setControls();
     notice(idle);
     return {
@@ -217,11 +318,13 @@
         credential = token;
         let saved;
         try { saved = JSON.parse(read('trip') || 'null'); } catch { /* Invalid or expired local session. */ }
-        if (saved && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(saved.id) &&
+        if (saved && tripId.test(saved.id) &&
             ['PICKUP','DROPOFF'].includes(saved.direction)) restore(saved);
-        else notice(idle);
+        else { notice(idle); void inspect(); }
       },
       disconnect() {
+        cancelCheck();
+        offered=confirmation=null;
         const s = trip;
         if (s) {
           if (!s.ending) endTrip(s);
